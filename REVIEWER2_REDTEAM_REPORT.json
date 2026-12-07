@@ -1,0 +1,80 @@
+{
+  "ok": true,
+  "workspace": "2026-12-07-erbb2-translational-pharmacology",
+  "manuscript": "ERBB2_Translational_Pharmacology_Preprint.md",
+  "modalities": [
+    "FAERS",
+    "RCSB_SASA",
+    "DEPMAP",
+    "RDKIT_CHEM"
+  ],
+  "readiness_pct": 100.0,
+  "total_checks": 9,
+  "gaps_count": 0,
+  "gaps": [],
+  "checks": [
+    {
+      "modality": "FAERS",
+      "id": "faers_weber_notoriety",
+      "title": "Weber Effect & Notoriety / Stimulated Reporting Bias",
+      "addressed": true,
+      "remediation": ""
+    },
+    {
+      "modality": "FAERS",
+      "id": "faers_deduplication",
+      "title": "Case / Patient Deduplication & Follow-Up Inflation",
+      "addressed": true,
+      "remediation": ""
+    },
+    {
+      "modality": "FAERS",
+      "id": "faers_indication_confounding",
+      "title": "Confounding by Indication & Active Comparator Stratification",
+      "addressed": true,
+      "remediation": ""
+    },
+    {
+      "modality": "FAERS",
+      "id": "faers_noncausal",
+      "title": "Strict Non-Causal Epistemology (No Incidence / Risk Claims)",
+      "addressed": true,
+      "remediation": ""
+    },
+    {
+      "modality": "RCSB_SASA",
+      "id": "sasa_biological_assembly",
+      "title": "Biological Assembly vs Asymmetric Unit & Multimer Ablation",
+      "addressed": true,
+      "remediation": ""
+    },
+    {
+      "modality": "RCSB_SASA",
+      "id": "sasa_resolution_bfactor",
+      "title": "Coordinate Resolution, Missing Loops & B-Factor Uncertainty",
+      "addressed": true,
+      "remediation": ""
+    },
+    {
+      "modality": "DEPMAP",
+      "id": "depmap_lineage",
+      "title": "Tissue / Lineage & Co-Mutation Confounding",
+      "addressed": true,
+      "remediation": ""
+    },
+    {
+      "modality": "DEPMAP",
+      "id": "depmap_multiple_testing",
+      "title": "Genome-Wide Multiple-Testing Control (FDR / BH)",
+      "addressed": true,
+      "remediation": ""
+    },
+    {
+      "modality": "RDKIT_CHEM",
+      "id": "chem_bro5_pains",
+      "title": "bRo5 / PROTAC Permeability & PAINS / Reactivity Filters",
+      "addressed": true,
+      "remediation": ""
+    }
+  ]
+}

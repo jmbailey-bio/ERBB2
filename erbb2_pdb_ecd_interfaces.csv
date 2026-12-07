@@ -1,0 +1,8 @@
+pdb_id,complex_description,method,resolution_A,n_bioassembly1_chains,primary_her2_chain,primary_her2_residues,partner_chains,her2_buried_interface_sasa_A2,her2_interface_residue_count
+1N8Z,HER2 ECD + Trastuzumab Fab (Domain IV),X-RAY,2.52,3,C,581,"A,B",749.2,22
+8VQE,HER2 S310F ECD Homodimer (activating mutant),CRYO-EM,2.67,2,A,502,B,1228.3,37
+9L1S,HER2 S310F ECD + Pertuzumab Fab (Domain II),CRYO-EM,3.0,3,A,553,"B,C",1081.2,28
+8PWH,HER2 ECD + Trastuzumab + Pertuzumab Ternary,CRYO-EM,3.17,5,E,624,"A,B,C,D",1946.9,53
+1S78,HER2 ECD + Pertuzumab Fab (Domain II),X-RAY,3.25,3,A,555,"C,D",1096.8,30
+7MN8,HER2 / HER3 / NRG1b Heterodimer + Trastuzumab Fab,CRYO-EM,3.45,5,A,599,"B,C,D,H",3047.0,85
+8FFJ,HER2 ECD + Zanidatamab (biparatopic ECD II+IV; low-res),CRYO-EM,7.5,4,X,619,"I,J,Q",1228.7,33

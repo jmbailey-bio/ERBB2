@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+title: "Translational Pharmacology of ERBB2 (HER2) Across Breast, Gastric/GEJ, and Exon-20 Mutant NSCLC: Multi-Cohort Transcriptomics, Indication-Stratified FDA FAERS Pharmacovigilance (2021Q1-2026Q3), and 1.48-3.27 A Structure-Guided Degrader Design"
+message: "If you use this study, code, or empirical datasets, please cite this work."
+type: software
+authors:
+  - family-names: "Bailey"
+    given-names: "Jacob M."
+    orcid: "https://orcid.org/0009-0000-6433-5772"
+    affiliation: "Independent Researcher"
+repository-code: "https://github.com/jmbailey-bio/ERBB2"
+url: "https://github.com/jmbailey-bio/ERBB2"
+license: MIT
+date-released: "2026-12-07"
+keywords:
+  - ERBB2
+  - HER2
+  - trastuzumab deruxtecan
+  - tucatinib
+  - zongertinib
+  - sevabertinib
+  - zanidatamab
+  - pharmacovigilance
+  - FDA FAERS
+  - DepMap
+  - PROTAC
+  - structural biology
