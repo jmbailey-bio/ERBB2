@@ -2,7 +2,7 @@
 
 **Author:** Jacob M. Bailey (Independent Researcher, ORCID: [0009-0000-6433-5772](https://orcid.org/0009-0000-6433-5772))  
 **Date:** December 7, 2026 | **Target:** *ERBB2* (*HER2*, Ensembl `ENSG00000141736`, UniProt `P04626`)  
-**Repository:** [https://github.com/jmbailey-bio/ERBB2](https://github.com/jmbailey-bio/ERBB2) | **Preprint DOI:** Pending Zenodo Publication
+**Repository:** [https://github.com/jmbailey-bio/ERBB2](https://github.com/jmbailey-bio/ERBB2) | **Preprint DOI:** [10.5281/zenodo.24926091](https://doi.org/10.5281/zenodo.24926091)
 
 ---
 

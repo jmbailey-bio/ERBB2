@@ -4,7 +4,7 @@
 
 **Author:** Jacob M. Bailey (`Independent Researcher`, ORCID: [0009-0000-6433-5772](https://orcid.org/0009-0000-6433-5772))  
 **Date:** December 7, 2026 | **Target:** *ERBB2* (*HER2*, `ENSG00000141736`, UniProt `P04626`)  
-**Preprint PDF:** [ERBB2_Translational_Pharmacology_Preprint.pdf](ERBB2_Translational_Pharmacology_Preprint.pdf) | **Preprint DOI:** `Pending Zenodo Publication`
+**Preprint PDF:** [ERBB2_Translational_Pharmacology_Preprint.pdf](ERBB2_Translational_Pharmacology_Preprint.pdf) | **Preprint DOI:** [10.5281/zenodo.24926091](https://doi.org/10.5281/zenodo.24926091)
 
 ## Study Overview
 

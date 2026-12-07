@@ -111,7 +111,7 @@ WARHEAD_SMARTS = {
 }
 
 E3_SMARTS = {
-    "CRBN_Lenalidomide": "O=C1CC[C@H](N2Cc3c[c:2]ccc3C2=O)C(=O)N1",
+    "CRBN_Lenalidomide": "O=C1CC[C@H](N2Cc3[c:2]cccc3C2=O)C(=O)N1",
     "VHL_VH032_Core": "Cc1ncsc1-c1ccc(CNC(=O)[C@@H]2C[C@@H](O)CN2C(=O)[C@@H]([#7:2])C(C)(C)C)cc1",
 }
 
@@ -128,7 +128,7 @@ PROTAC_CANDIDATES: list[dict[str, Any]] = [
         "e3_smarts_key": "CRBN_Lenalidomide",
         "expected_cip": "(S)-CRBN",
         "smiles": (
-            "Cc1cc(Nc2ncnc3ccc(NC(=O)C4CCN(C(=O)Cc5ccc6c(c5)CN([C@H]7CCC(=O)NC7=O)C6=O)CC4)cc23)"
+            "Cc1cc(Nc2ncnc3ccc(NC(=O)C4CCN(C(=O)Cc5cccc6c5CN([C@H]5CCC(=O)NC5=O)C6=O)CC4)cc23)"
             "ccc1Oc1ccn2ncnc2c1"
         ),
     },
@@ -158,7 +158,7 @@ PROTAC_CANDIDATES: list[dict[str, Any]] = [
         "e3_smarts_key": "CRBN_Lenalidomide",
         "expected_cip": "(S)-CRBN",
         "smiles": (
-            "Cc1cc(Nc2ncnc3ccc(NC(=O)C4CN(C(=O)Cc5ccc6c(c5)CN([C@H]7CCC(=O)NC7=O)C6=O)C4)cc23)"
+            "Cc1cc(Nc2ncnc3ccc(NC(=O)C4CN(C(=O)Cc5cccc6c5CN([C@H]5CCC(=O)NC5=O)C6=O)C4)cc23)"
             "ccc1Oc1ccn2ncnc2c1"
         ),
     },
@@ -188,7 +188,8 @@ PROTAC_CANDIDATES: list[dict[str, Any]] = [
         "e3_smarts_key": "CRBN_Lenalidomide",
         "expected_cip": "(S)-CRBN / trans-cBu",
         "smiles": (
-            "O=C1CC[C@H](N2Cc3cc(OC[C@H]4C[C@H](C(=O)NC5CCN(c6ncc7ncnc(Nc8ccc(Oc9ccc%10c(c9)ncn%10C)c(C)c8)c7n6)CC5)C4)ccc3C2=O)C(=O)N1"
+            "Cc1cc(Nc2ncnc3cnc(N4CCC(NC(=O)[C@H]5C[C@H](COc6cccc7c6CN([C@H]6CCC(=O)NC6=O)C7=O)C5)CC4)nc23)"
+            "ccc1Oc1ccc2c(c1)ncn2C"
         ),
     },
     {
@@ -217,7 +218,8 @@ PROTAC_CANDIDATES: list[dict[str, Any]] = [
         "e3_smarts_key": "CRBN_Lenalidomide",
         "expected_cip": "(S)-CRBN / (4R)-F2Pip",
         "smiles": (
-            "O=C1CC[C@H](N2Cc3cc(CN4CC[C@H](C(=O)NC5CCN(c6ncc7ncnc(Nc8ccc(Oc9ccc%10c(c9)ncn%10C)c(C)c8)c7n6)CC5)C(F)(F)C4)ccc3C2=O)C(=O)N1"
+            "Cc1cc(Nc2ncnc3cnc(N4CCC(NC(=O)[C@H]5CCN(Cc6cccc7c6CN([C@H]6CCC(=O)NC6=O)C7=O)CC5(F)F)CC4)nc23)"
+            "ccc1Oc1ccc2c(c1)ncn2C"
         ),
     },
     {
