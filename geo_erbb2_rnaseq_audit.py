@@ -2,8 +2,9 @@
 """Multi-Cohort Human ERBB2 Bulk RNA-Seq Atlas & Tracked CellGemma Perturbation Audit.
 
 Re-analyzes five independent peer-reviewed human ERBB2-driven cancer bulk RNA-seq studies
-from NCBI GEO (9 contrasts, N = 51 unique human samples across gastric/GEJ, HER2 exon-20
-NSCLC, and HER2+ breast cancer):
+from NCBI GEO (9 pairwise n = 3 vs. 3 contrasts [54 contrast memberships], N = 48 unique human
+GSM samples across 6 cell-line models, accounting for shared 3-replicate controls in GSE245851
+[NCI-N87 GSM7849943-45] and GSE231525 [BT-474 GSM7287671-73]):
   1. GSE252799 (PMID: 39248702) — NCI-N87 (HER2-amp gastric) & PC-9_YVMA-5 (HER2 YVMA NSCLC):
      Zongertinib (BI 1810631, 250 nM, 24h) vs. time-matched DMSO (24h), n = 3 vs. 3.
   2. GSE181673 (PMID: 35883003) — NCI-H1781 (endogenous HER2 G776delinsVC NSCLC) & OE19
@@ -177,7 +178,8 @@ def compute_contrast_full_genome(
     is_raw_counts: bool,
     id_is_ensembl: bool,
     meta: dict[str, str],
-) -> pd.DataFrame:
+    gw_ens_to_sym: dict[str, str] | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Compute full-genome CPM (if raw counts), Welch t-test, global BH-FDR, and panel BH-FDR."""
     sub = expr_df[ctrl_cols + trt_cols].copy()
     sub = sub.apply(pd.to_numeric, errors="coerce").fillna(0.0)
@@ -229,8 +231,12 @@ def compute_contrast_full_genome(
 
     if id_is_ensembl:
         full_res["gene"] = full_res["feature_id"].map(ENS_TO_SYM)
+        sym_map = dict(gw_ens_to_sym or {})
+        sym_map.update(ENS_TO_SYM)
+        full_res["gw_symbol"] = full_res["feature_id"].map(sym_map)
     else:
         full_res["gene"] = full_res["feature_id"].where(full_res["feature_id"].isin(AUDIT_ENSEMBL))
+        full_res["gw_symbol"] = full_res["feature_id"]
 
     panel = full_res[full_res["gene"].notna()].copy()
     # If duplicate symbols exist in normalized tables, retain highest mean expression row
@@ -247,18 +253,48 @@ def compute_contrast_full_genome(
     panel["trt_gsms"] = ";".join(trt_cols)
     panel["n_genome_genes"] = n_genome_total
     panel["n_expressed_global"] = n_expressed_global
-    return panel[
-        [
-            "contrast_id", "gse", "pmid", "cell_line", "lineage", "her2_alteration",
-            "perturbation", "timepoint", "normalization", "n_ctrl", "n_trt",
-            "ctrl_gsms", "trt_gsms", "n_genome_genes", "n_expressed_global",
-            "gene", "ctrl_mean_log2", "trt_mean_log2", "log2fc", "pval", "q_panel", "q_global",
-        ]
-    ]
+
+    gw = full_res[full_res["gw_symbol"].notna()].copy()
+    gw["mean_expr"] = 0.5 * (gw["ctrl_mean_log2"] + gw["trt_mean_log2"])
+    gw = gw.sort_values("mean_expr", ascending=False).drop_duplicates("gw_symbol").copy()
+    gw["contrast_id"] = meta["contrast_id"]
+
+    return (
+        panel[
+            [
+                "contrast_id", "gse", "pmid", "cell_line", "lineage", "her2_alteration",
+                "perturbation", "timepoint", "normalization", "n_ctrl", "n_trt",
+                "ctrl_gsms", "trt_gsms", "n_genome_genes", "n_expressed_global",
+                "gene", "ctrl_mean_log2", "trt_mean_log2", "log2fc", "pval", "q_panel", "q_global",
+            ]
+        ],
+        gw[["contrast_id", "gw_symbol", "log2fc", "pval", "q_global"]],
+    )
 
 
 def main() -> None:
     all_panels: list[pd.DataFrame] = []
+    gw_by_contrast: dict[str, pd.DataFrame] = {}
+
+    # Build offline genome-wide Ensembl -> HGNC symbol map from cached DepMap annotation + AUDIT_ENSEMBL
+    fp_245 = ensure_file("GSE245851_N87_processed_data.xlsx")
+    df_245 = pd.read_excel(fp_245)
+    df_245 = df_245[df_245["Gene_Symbol"].notna()].copy()
+    gw_ens_to_sym: dict[str, str] = {}
+    mut_fp = BASE_DIR / ".cache" / "depmap" / "OmicsSomaticMutations.csv"
+    if mut_fp.exists():
+        m_map = pd.read_csv(mut_fp, usecols=["HugoSymbol", "EnsemblGeneID"]).dropna().drop_duplicates()
+        for sym_s, ens_s in zip(m_map["HugoSymbol"], m_map["EnsemblGeneID"]):
+            ens_id = str(ens_s).split(".")[0].strip()
+            sym_clean = str(sym_s).strip()
+            if ens_id.startswith("ENSG") and sym_clean and ens_id not in gw_ens_to_sym:
+                gw_ens_to_sym[ens_id] = sym_clean
+    gw_ens_to_sym.update(ENS_TO_SYM)
+
+    def add_contrast(res: tuple[pd.DataFrame, pd.DataFrame]) -> None:
+        p_df, g_df = res
+        all_panels.append(p_df)
+        gw_by_contrast[str(p_df["contrast_id"].iloc[0])] = g_df.set_index("gw_symbol")
 
     # 1. GSE252799 (PMID: 39248702) — Zongertinib (BI 1810631, 250 nM, 24h) in NCI-N87 & PC-9_YVMA-5
     tar_252 = ensure_file("GSE252799_RAW.tar")
@@ -268,9 +304,10 @@ def main() -> None:
     pc9_zong = ["GSM8007970", "GSM8007971", "GSM8007972"]
     mat_252 = load_featurecounts_from_tar(tar_252, n87_ctrl + n87_zong + pc9_ctrl + pc9_zong)
 
-    all_panels.append(
+    add_contrast(
         compute_contrast_full_genome(
             mat_252, n87_ctrl, n87_zong, is_raw_counts=True, id_is_ensembl=True,
+            gw_ens_to_sym=gw_ens_to_sym,
             meta={
                 "contrast_id": "NCI-N87_Zongertinib_24h",
                 "gse": "GSE252799",
@@ -284,9 +321,10 @@ def main() -> None:
             },
         )
     )
-    all_panels.append(
+    add_contrast(
         compute_contrast_full_genome(
             mat_252, pc9_ctrl, pc9_zong, is_raw_counts=True, id_is_ensembl=True,
+            gw_ens_to_sym=gw_ens_to_sym,
             meta={
                 "contrast_id": "PC9-YVMA_Zongertinib_24h",
                 "gse": "GSE252799",
@@ -309,9 +347,10 @@ def main() -> None:
     oe19_bi = ["GSM5509120", "GSM5509121", "GSM5509122"]
     mat_181 = load_featurecounts_from_tar(tar_181, h1781_ctrl + h1781_bi + oe19_ctrl + oe19_bi)
 
-    all_panels.append(
+    add_contrast(
         compute_contrast_full_genome(
             mat_181, h1781_ctrl, h1781_bi, is_raw_counts=True, id_is_ensembl=True,
+            gw_ens_to_sym=gw_ens_to_sym,
             meta={
                 "contrast_id": "NCI-H1781_BI4142_6h",
                 "gse": "GSE181673",
@@ -325,9 +364,10 @@ def main() -> None:
             },
         )
     )
-    all_panels.append(
+    add_contrast(
         compute_contrast_full_genome(
             mat_181, oe19_ctrl, oe19_bi, is_raw_counts=True, id_is_ensembl=True,
+            gw_ens_to_sym=gw_ens_to_sym,
             meta={
                 "contrast_id": "OE19_BI4142_6h",
                 "gse": "GSE181673",
@@ -343,9 +383,6 @@ def main() -> None:
     )
 
     # 3. GSE245851 (PMID: 39449023) — NCI-N87 T-DXd & Trastuzumab vs Vehicle (raw Read_Count summed genome-wide)
-    fp_245 = ensure_file("GSE245851_N87_processed_data.xlsx")
-    df_245 = pd.read_excel(fp_245)
-    df_245 = df_245[df_245["Gene_Symbol"].notna()].copy()
     rc_cols = [
         "N87-0_Read_Count", "N87-0-2_Read_Count", "N87-0-3_Read_Count",
         "N87-DS-1_Read_Count", "N87-DS-2_Read_Count", "N87-DS-3_Read_Count",
@@ -357,7 +394,7 @@ def main() -> None:
         "GSM7849949", "GSM7849950", "GSM7849951",
         "GSM7849946", "GSM7849947", "GSM7849948",
     ]
-    all_panels.append(
+    add_contrast(
         compute_contrast_full_genome(
             mat_245,
             ["GSM7849943", "GSM7849944", "GSM7849945"],
@@ -376,7 +413,7 @@ def main() -> None:
             },
         )
     )
-    all_panels.append(
+    add_contrast(
         compute_contrast_full_genome(
             mat_245,
             ["GSM7849943", "GSM7849944", "GSM7849945"],
@@ -405,7 +442,7 @@ def main() -> None:
             "DL1": "GSM9144886", "DL2": "GSM9144887", "DL3": "GSM9144888",
         }
     )
-    all_panels.append(
+    add_contrast(
         compute_contrast_full_genome(
             df_304,
             ["GSM9144883", "GSM9144884", "GSM9144885"],
@@ -436,7 +473,7 @@ def main() -> None:
         "GSM7287674", "GSM7287675", "GSM7287676",
         "GSM7287680", "GSM7287681", "GSM7287682",
     ]
-    all_panels.append(
+    add_contrast(
         compute_contrast_full_genome(
             mat_231,
             ["GSM7287671", "GSM7287672", "GSM7287673"],
@@ -455,7 +492,7 @@ def main() -> None:
             },
         )
     )
-    all_panels.append(
+    add_contrast(
         compute_contrast_full_genome(
             mat_231,
             ["GSM7287671", "GSM7287672", "GSM7287673"],
@@ -476,6 +513,11 @@ def main() -> None:
     )
 
     summary_df = pd.concat(all_panels, ignore_index=True)
+    # Verify exact unique GSM sample denominator (48 unique GSMs across 6 cell-line models)
+    uniq_gsms = set()
+    for s in pd.concat([summary_df["ctrl_gsms"], summary_df["trt_gsms"]]).unique():
+        uniq_gsms.update(x.strip() for x in str(s).split(";") if x.strip())
+    assert len(uniq_gsms) == 48, f"Expected 48 unique GSMs, got {len(uniq_gsms)}"
     summary_df.to_csv(BASE_DIR / "geo_erbb2_rnaseq_summary.csv", index=False)
 
     # Audit all 5 tracked CellGemma runs directly from cellgemma_erbb2_predictions.json
@@ -534,6 +576,29 @@ def main() -> None:
                 if r["gene"] in source_preds and ((r["log2fc"] > 0 and source_preds[r["gene"]] == 1) or (r["log2fc"] < 0 and source_preds[r["gene"]] == -1))
             )
 
+            # Genome-wide directional concordance across ALL ~500 CellGemma predicted genes
+            gw_map = gw_by_contrast[cid]
+            gw_eval_all = 0
+            gw_match_all = 0
+            gw_eval_sig = 0
+            gw_match_sig = 0
+            for g, pred_s in pdir_map.items():
+                if g not in gw_map.index:
+                    continue
+                grow = gw_map.loc[g]
+                glfc = float(grow["log2fc"])
+                gpv = float(grow["pval"])
+                emp_s = 1 if glfc > 0 else (-1 if glfc < 0 else 0)
+                if emp_s == 0:
+                    continue
+                gw_eval_all += 1
+                if pred_s == emp_s:
+                    gw_match_all += 1
+                if np.isfinite(gpv) and gpv < 0.05 and abs(glfc) >= 0.25:
+                    gw_eval_sig += 1
+                    if pred_s == emp_s:
+                        gw_match_sig += 1
+
             audit_rows.append(
                 {
                     "cellgemma_run": run_name,
@@ -552,6 +617,11 @@ def main() -> None:
                     "n_source_degs_predicted": n_recalled,
                     "n_source_degs_direction_matched": n_recalled_dir,
                     "source_deg_directional_recall_pct": round(100.0 * n_recalled_dir / n_sig_emp, 1) if n_sig_emp else np.nan,
+                    "gw_n_eval_all": gw_eval_all,
+                    "gw_concordance_all_pct": round(100.0 * gw_match_all / gw_eval_all, 1) if gw_eval_all else np.nan,
+                    "gw_n_eval_sig": gw_eval_sig,
+                    "gw_n_concordant_sig": gw_match_sig,
+                    "gw_concordance_sig_pct": round(100.0 * gw_match_sig / gw_eval_sig, 1) if gw_eval_sig else np.nan,
                     "sig_concordant_genes": "; ".join(matched_genes),
                     "sig_inverted_genes": "; ".join(inverted_genes),
                 }
@@ -570,8 +640,9 @@ def main() -> None:
     print("=== KEY EMPIRICAL LOG2FC ACROSS 9 CONTRASTS (5 INDEPENDENT GEO COHORTS) ===")
     print(piv.reindex(key_genes).round(2).to_string())
 
-    print("\n=== TRACKED CELLGEMMA AUDIT SUMMARY (MATCHED PERTURBATION PAIRS + ALL) ===")
-    cols_a = ["cellgemma_run", "contrast_id", "n_source_panel_predicted", "n_eval_sig_pred", "n_concordant_sig_pred", "concordance_sig_pct", "n_emp_sig_source_degs", "n_source_degs_direction_matched", "source_deg_directional_recall_pct", "sig_concordant_genes", "sig_inverted_genes"]
+    print(f"Verified unique GEO samples: N = {len(uniq_gsms)} unique GSMs across {summary_df['cell_line'].nunique()} cell-line models ({summary_df['contrast_id'].nunique()} contrasts)")
+    print("\n=== TRACKED CELLGEMMA AUDIT SUMMARY (MATCHED PERTURBATION PAIRS + GENOME-WIDE) ===")
+    cols_a = ["cellgemma_run", "contrast_id", "n_eval_sig_pred", "n_concordant_sig_pred", "concordance_sig_pct", "source_deg_directional_recall_pct", "gw_n_eval_sig", "gw_concordance_sig_pct"]
     print(audit_df[cols_a].to_string(index=False))
 
 

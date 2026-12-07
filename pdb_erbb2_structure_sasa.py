@@ -1,28 +1,27 @@
 #!/usr/bin/env python3
-"""3D Structural Biology, Biological-Assembly Shrake-Rupley SASA & Exit-Vector Audit for Human ERBB2 (P04626).
+"""3D Structural Biology, Biological-Assembly & Crystallographic-Lattice Shrake-Rupley SASA & Exit-Vector Audit for Human ERBB2 (P04626).
 
 Analyzes 14 experimental RCSB PDB structures (1.48-7.50 A):
   - 6 Human HER2 kinase domain complexes:
       8VB5 (1.48 A, YVMA exon-20 + clinical tucatinib A1AAC)
-      8U8X (1.69 A, YVMA exon-20 + covalent Cys805 analog W9N sharing zongertinib's benzimidazole headgroup)
+      8U8X (1.69 A, YVMA exon-20 + covalent Cys805 compound 27 W9N sharing zongertinib's benzimidazole headgroup)
       7PCD (1.77 A, WT HER2 + covalent Cys805 pyrimido[5,4-d]pyrimidine 70I sharing zongertinib's hinge + tucatinib's headgroup)
       3PP0 (2.25 A, WT HER2 + reversible SYR127063 03Q; ASU dimer vs BioAssembly 1 monomer ablation)
       3RCD (3.21 A, WT HER2 + TAK-285 03P)
       7JXH (3.27 A, WT HER2 + covalent JBJ-08-178-01 VOY)
   - 1 Human WT EGFR kinase selectivity comparator:
       9QXN (2.14 A, WT EGFR + clinical reversible sevabertinib A1JBI / BAY 2927088)
-  - 7 Human HER2 extracellular domain (ECD) / antibody / heterodimer complexes:
+  - 7 Human HER2 extracellular domain (ECD) / antibody / heterodimer complexes (strictly selecting UniProt P04626 HER2 chains):
       1N8Z (2.52 A, trastuzumab Domain IV), 8VQE (2.67 A, S310F homodimer),
-      9L1S (3.00 A, S310F + pertuzumab), 8PWH (3.17 A, trastuzumab + pertuzumab ternary),
-      1S78 (3.25 A, pertuzumab Domain II), 7MN8 (3.45 A, HER2/HER3/NRG1b + trastuzumab),
+      9L1S (3.00 A, S310F + engineered pertuzumab T30S/D31A Fab), 8PWH (3.17 A, trastuzumab + pertuzumab ternary),
+      1S78 (3.25 A, pertuzumab Domain II), 7MN8 (3.45 A, HER2 chain B / HER3 chain A / NRG1b + trastuzumab Fab),
       8FFJ (7.50 A, zanidatamab biparatopic ECD II + IV; low-resolution caveat disclosed).
 
-Maps crystal residue indices (including 8U8X +4 post-YVMA numbering shift and 8VB5 insertion
-codes 775A-775D) explicitly to canonical UniProt P04626 numbering; builds deposited Biological
-Assembly 1 from _pdbx_struct_assembly_gen and _pdbx_struct_oper_list; computes 160-point
-Fibonacci Shrake-Rupley SASA (1.40 A water probe), Kabsch Ca RMSD, charged-atom vs. carbon-atom
-distances, +2/+4/+6 A outward exit-vector steric clearances, and surface lysine accessibility
-(explicitly flagging nz_resolved = False CA fallbacks).
+Maps crystal residue indices explicitly to canonical UniProt P04626 numbering; builds BOTH deposited
+Biological Assembly 1 AND full crystallographic space-group + neighboring unit-cell lattice symmetry mates;
+computes 160-point Fibonacci Shrake-Rupley SASA (1.40 A water probe), Kabsch Ca RMSD and C-lobe-aligned
+per-residue activation-loop/alpha-C displacement, charged-atom vs. CA salt-bridge distances, BOTH centroid-ray
+and chemically grounded bond-axis outward exit-vector point-to-center distances, and surface lysine SASA.
 
 Outputs:
   - erbb2_pdb_sasa_summary.csv
@@ -58,7 +57,7 @@ SOLVENT_IONS = {
 
 KINASE_SPECS = [
     ("8VB5", "A1AAC", "HER2_YVMA", "Tucatinib (clinical, reversible)", 0),
-    ("8U8X", "W9N", "HER2_YVMA", "BI-W9N (covalent Cys805, zongertinib headgroup)", 4),
+    ("8U8X", "W9N", "HER2_YVMA", "Compound 27 / BI-W9N (covalent Cys805, zongertinib headgroup)", 4),
     ("7PCD", "70I", "HER2_WT", "70I (covalent Cys805, zongertinib hinge + tucatinib headgroup)", 0),
     ("3PP0", "03Q", "HER2_WT", "SYR127063 (reversible ATP-competitive)", 0),
     ("3RCD", "03P", "HER2_WT", "TAK-285 (reversible dual HER2/EGFR)", 0),
@@ -67,14 +66,153 @@ KINASE_SPECS = [
 ]
 
 ECD_SPECS = [
-    ("1N8Z", "HER2 ECD + Trastuzumab Fab (Domain IV)", "X-RAY", 2.52),
-    ("8VQE", "HER2 S310F ECD Homodimer (activating mutant)", "CRYO-EM", 2.67),
-    ("9L1S", "HER2 S310F ECD + Pertuzumab Fab (Domain II)", "CRYO-EM", 3.00),
-    ("8PWH", "HER2 ECD + Trastuzumab + Pertuzumab Ternary", "CRYO-EM", 3.17),
-    ("1S78", "HER2 ECD + Pertuzumab Fab (Domain II)", "X-RAY", 3.25),
-    ("7MN8", "HER2 / HER3 / NRG1b Heterodimer + Trastuzumab Fab", "CRYO-EM", 3.45),
-    ("8FFJ", "HER2 ECD + Zanidatamab (biparatopic ECD II+IV; low-res)", "CRYO-EM", 7.50),
+    ("1N8Z", "HER2 ECD + Trastuzumab Fab (Domain IV)", "X-RAY", 2.52, "Fab (A,B)"),
+    ("8VQE", "HER2 S310F ECD Homodimer (activating mutant)", "CRYO-EM", 2.67, "HER2-S310F dimer mate (B)"),
+    ("9L1S", "HER2 S310F ECD + Engineered Pertuzumab T30S/D31A Fab (Domain II)", "CRYO-EM", 3.00, "Pertuzumab-T30S/D31A Fab (B,C)"),
+    ("8PWH", "HER2 ECD + Trastuzumab + Pertuzumab Ternary", "CRYO-EM", 3.17, "Trastuzumab + Pertuzumab Fabs (A,B,C,D)"),
+    ("1S78", "HER2 ECD + Pertuzumab Fab (Domain II)", "X-RAY", 3.25, "Pertuzumab Fab (C,D)"),
+    ("7MN8", "HER2 (chain B, P04626) / HER3 (chain A, P21860) / NRG1b + Trastuzumab Fab", "CRYO-EM", 3.45, "HER3 chain A (P21860)"),
+    ("8FFJ", "HER2 ECD + Zanidatamab (biparatopic ECD II+IV; 7.50 A low-res)", "CRYO-EM", 7.50, "Zanidatamab (I,J,Q)"),
 ]
+
+# Exact International Tables space-group fractional symmetry operators (R, t) for all 7 kinase crystal systems
+SPACE_GROUP_OPS: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {
+    "P 1": [
+        (np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float), np.array([0.0, 0.0, 0.0])),
+    ],
+    "P 1 21 1": [
+        (np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float), np.array([0.0, 0.0, 0.0])),
+        (np.array([[-1, 0, 0], [0, 1, 0], [0, 0, -1]], dtype=float), np.array([0.0, 0.5, 0.0])),
+    ],
+    "P 21 21 21": [
+        (np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float), np.array([0.0, 0.0, 0.0])),
+        (np.array([[1, 0, 0], [0, -1, 0], [0, 0, -1]], dtype=float), np.array([0.5, 0.5, 0.0])),
+        (np.array([[-1, 0, 0], [0, 1, 0], [0, 0, -1]], dtype=float), np.array([0.0, 0.5, 0.5])),
+        (np.array([[-1, 0, 0], [0, -1, 0], [0, 0, 1]], dtype=float), np.array([0.5, 0.0, 0.5])),
+    ],
+    "P 31": [
+        (np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float), np.array([0.0, 0.0, 0.0])),
+        (np.array([[0, -1, 0], [1, -1, 0], [0, 0, 1]], dtype=float), np.array([0.0, 0.0, 1.0 / 3.0])),
+        (np.array([[-1, 1, 0], [-1, 0, 0], [0, 0, 1]], dtype=float), np.array([0.0, 0.0, 2.0 / 3.0])),
+    ],
+}
+# Construct I 2 3 (IT #197): 12 tetrahedral rotations x 2 body-centering translations
+_I23_ROTS = [
+    np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float),
+    np.array([[-1, 0, 0], [0, -1, 0], [0, 0, 1]], dtype=float),
+    np.array([[-1, 0, 0], [0, 1, 0], [0, 0, -1]], dtype=float),
+    np.array([[1, 0, 0], [0, -1, 0], [0, 0, -1]], dtype=float),
+    np.array([[0, 0, 1], [1, 0, 0], [0, 1, 0]], dtype=float),
+    np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]], dtype=float),
+    np.array([[0, 0, -1], [-1, 0, 0], [0, 1, 0]], dtype=float),
+    np.array([[0, 0, -1], [1, 0, 0], [0, -1, 0]], dtype=float),
+    np.array([[0, 1, 0], [0, 0, 1], [1, 0, 0]], dtype=float),
+    np.array([[0, -1, 0], [0, 0, 1], [-1, 0, 0]], dtype=float),
+    np.array([[0, 1, 0], [0, 0, -1], [-1, 0, 0]], dtype=float),
+    np.array([[0, -1, 0], [0, 0, -1], [1, 0, 0]], dtype=float),
+]
+SPACE_GROUP_OPS["I 2 3"] = [
+    (R, shift)
+    for shift in (np.array([0.0, 0.0, 0.0]), np.array([0.5, 0.5, 0.5]))
+    for R in _I23_ROTS
+]
+
+
+def parse_cell_and_space_group(text: str) -> tuple[dict[str, float] | None, str]:
+    """Parse unit-cell constants and Hermann-Mauguin space-group name from mmCIF."""
+    sg = (parse_cif_kv(text, "_symmetry.space_group_name_H-M") or "").strip()
+    cell: dict[str, float] = {}
+    for k in ("length_a", "length_b", "length_c", "angle_alpha", "angle_beta", "angle_gamma"):
+        v = parse_cif_kv(text, f"_cell.{k}")
+        if v and v not in (".", "?"):
+            cell[k] = float(v)
+    return (cell if len(cell) == 6 else None), sg
+
+
+def frac_to_cart_matrix(cell: dict[str, float]) -> np.ndarray:
+    """Standard PDB/mmCIF crystallographic fractional-to-Cartesian orthogonalization matrix."""
+    a, b, c = cell["length_a"], cell["length_b"], cell["length_c"]
+    al = math.radians(cell["angle_alpha"])
+    be = math.radians(cell["angle_beta"])
+    ga = math.radians(cell["angle_gamma"])
+    cos_a, cos_b, cos_g = math.cos(al), math.cos(be), math.cos(ga)
+    sin_g = math.sin(ga)
+    vol = a * b * c * math.sqrt(max(0.0, 1.0 - cos_a**2 - cos_b**2 - cos_g**2 + 2.0 * cos_a * cos_b * cos_g))
+    return np.array(
+        [
+            [a, b * cos_g, c * cos_b],
+            [0.0, b * sin_g, c * (cos_a - cos_b * cos_g) / sin_g],
+            [0.0, 0.0, vol / (a * b * sin_g)],
+        ],
+        dtype=np.float64,
+    )
+
+
+def expand_crystal_lattice_neighbors(
+    asu_xyz: np.ndarray,
+    asu_elements: list[str],
+    lig_xyz: np.ndarray,
+    cell: dict[str, float] | None,
+    space_group: str,
+    cutoff: float = 8.0,
+) -> tuple[np.ndarray, list[str], int]:
+    """Expand crystallographic space-group symmetry mates + neighboring unit-cell translations near ligand."""
+    if not cell or space_group not in SPACE_GROUP_OPS:
+        return asu_xyz, asu_elements, 0
+    M_f2c = frac_to_cart_matrix(cell)
+    M_c2f = np.linalg.inv(M_f2c)
+    asu_frac = (M_c2f @ asu_xyz.T).T
+    lig_min = lig_xyz.min(axis=0) - cutoff
+    lig_max = lig_xyz.max(axis=0) + cutoff
+
+    extra_xyz_list = []
+    extra_el_list: list[str] = []
+    ops = SPACE_GROUP_OPS[space_group]
+    for op_i, (R, t) in enumerate(ops):
+        sym_frac = (asu_frac @ R.T) + t[None, :]
+        # Shift center near ligand fractional centroid so we cover all neighboring unit cells (-1..+1 around nearest image)
+        lig_center_frac = M_c2f @ lig_xyz.mean(axis=0)
+        base_shift = np.round(lig_center_frac - sym_frac.mean(axis=0)).astype(int)
+        for dx in range(base_shift[0] - 1, base_shift[0] + 2):
+            for dy in range(base_shift[1] - 1, base_shift[1] + 2):
+                for dz in range(base_shift[2] - 1, base_shift[2] + 2):
+                    if op_i == 0 and dx == 0 and dy == 0 and dz == 0:
+                        continue  # Skip original ASU copy (already included)
+                    shifted_frac = sym_frac + np.array([dx, dy, dz], dtype=np.float64)
+                    cart = (M_f2c @ shifted_frac.T).T
+                    in_box = (
+                        (cart[:, 0] >= lig_min[0]) & (cart[:, 0] <= lig_max[0])
+                        & (cart[:, 1] >= lig_min[1]) & (cart[:, 1] <= lig_max[1])
+                        & (cart[:, 2] >= lig_min[2]) & (cart[:, 2] <= lig_max[2])
+                    )
+                    if np.any(in_box):
+                        idxs = np.where(in_box)[0]
+                        extra_xyz_list.append(cart[idxs])
+                        extra_el_list.extend(asu_elements[k] for k in idxs)
+    if not extra_xyz_list:
+        return asu_xyz, asu_elements, 0
+    extra_xyz = np.vstack(extra_xyz_list)
+    comb_xyz = np.vstack([asu_xyz, extra_xyz])
+    comb_el = asu_elements + extra_el_list
+    return comb_xyz, comb_el, len(extra_xyz)
+
+
+def parse_uniprot_chains(text: str, target_uniprot: str = "P04626") -> dict[str, set[str]]:
+    """Map UniProt accession -> set of auth_asym strand IDs directly from _struct_ref_seq."""
+    acc_to_chains: dict[str, set[str]] = {}
+    cols, rows = parse_cif_loop(text, "_struct_ref_seq.")
+    if cols and "_struct_ref_seq.pdbx_strand_id" in cols and "_struct_ref_seq.pdbx_db_accession" in cols:
+        i_ch = cols.index("_struct_ref_seq.pdbx_strand_id")
+        i_acc = cols.index("_struct_ref_seq.pdbx_db_accession")
+        for r in rows:
+            if len(r) > max(i_ch, i_acc):
+                acc_to_chains.setdefault(r[i_acc].strip(), set()).add(r[i_ch].strip())
+    else:
+        ch = parse_cif_kv(text, "_struct_ref_seq.pdbx_strand_id")
+        acc = parse_cif_kv(text, "_struct_ref_seq.pdbx_db_accession")
+        if ch and acc:
+            acc_to_chains.setdefault(acc.strip(), set()).add(ch.strip())
+    return acc_to_chains
 
 
 def ensure_cif(pdb_id: str) -> Path:
@@ -237,7 +375,7 @@ def parse_bioassembly1(text: str) -> tuple[set[str], list[tuple[np.ndarray, np.n
     return asym_ids, transforms
 
 
-def load_cif_atoms(pdb_id: str) -> tuple[pd.DataFrame, str, float | None, set[str], list[tuple[np.ndarray, np.ndarray]]]:
+def load_cif_atoms(pdb_id: str) -> tuple[pd.DataFrame, str, float | None, set[str], list[tuple[np.ndarray, np.ndarray]], str]:
     fp = ensure_cif(pdb_id)
     text = fp.read_text(encoding="utf-8", errors="ignore")
     meth = parse_cif_kv(text, "_exptl.method") or "UNKNOWN"
@@ -286,20 +424,28 @@ def load_cif_atoms(pdb_id: str) -> tuple[pd.DataFrame, str, float | None, set[st
                 "element": el,
             }
         )
-    return pd.DataFrame(recs), meth, res_val, bio_asyms, bio_ops
+    return pd.DataFrame(recs), meth, res_val, bio_asyms, bio_ops, text
 
 
-def kabsch_rmsd(P: np.ndarray, Q: np.ndarray) -> float:
-    """Exact Kabsch superposition RMSD between paired (N, 3) coordinate arrays."""
-    Pc = P - P.mean(axis=0)
-    Qc = Q - Q.mean(axis=0)
+def kabsch_transform(P: np.ndarray, Q: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """Return (R, P_mean, Q_mean, rmsd) superposing P onto Q."""
+    Pm = P.mean(axis=0)
+    Qm = Q.mean(axis=0)
+    Pc = P - Pm
+    Qc = Q - Qm
     H = Pc.T @ Qc
     U, _, Vt = np.linalg.svd(H)
     d = np.linalg.det(Vt.T @ U.T)
     D = np.diag([1.0, 1.0, -1.0 if d < 0 else 1.0])
     R = Vt.T @ D @ U.T
     P_rot = Pc @ R.T
-    return float(np.sqrt(np.mean(np.sum((P_rot - Qc) ** 2, axis=1))))
+    rmsd = float(np.sqrt(np.mean(np.sum((P_rot - Qc) ** 2, axis=1))))
+    return R, Pm, Qm, rmsd
+
+
+def kabsch_rmsd(P: np.ndarray, Q: np.ndarray) -> float:
+    """Exact Kabsch superposition RMSD between paired (N, 3) coordinate arrays."""
+    return kabsch_transform(P, Q)[3]
 
 
 def canonical_resnum(auth_seq: str, ins_code: str, shift_after_775: int) -> int | None:
@@ -326,7 +472,7 @@ def min_dist(a: np.ndarray, b: np.ndarray) -> float:
 
 def main() -> None:
     # Load 3PP0 reference CA coordinates for Kabsch alignment (canonical P04626 numbering)
-    ref_df, _, _, _, _ = load_cif_atoms("3PP0")
+    ref_df, _, _, _, _, _ = load_cif_atoms("3PP0")
     ref_prot_a = ref_df[(ref_df["group"] == "ATOM") & (ref_df["auth_asym"] == "A") & (ref_df["atom_id"] == "CA")].copy()
     ref_prot_a["can_res"] = [canonical_resnum(s, ic, 0) for s, ic in zip(ref_prot_a["auth_seq"], ref_prot_a["ins_code"])]
     ref_ca = {int(r["can_res"]): np.array([r["x"], r["y"], r["z"]]) for _, r in ref_prot_a.dropna(subset=["can_res"]).iterrows()}
@@ -336,7 +482,8 @@ def main() -> None:
     lysine_rows = []
 
     for pdb_id, lig_code, protein_state, lig_desc, shift_after_775 in KINASE_SPECS:
-        df, meth, res_val, bio_asyms, bio_ops = load_cif_atoms(pdb_id)
+        df, meth, res_val, bio_asyms, bio_ops, cif_text = load_cif_atoms(pdb_id)
+        cell, space_group = parse_cell_and_space_group(cif_text)
         # Filter non-solvent atoms
         non_sol = df[~df["comp_id"].isin(SOLVENT_IONS)].copy()
         prot_chains = sorted(non_sol.loc[non_sol["group"] == "ATOM", "auth_asym"].unique())
@@ -392,10 +539,20 @@ def main() -> None:
         Q = np.array([ref_ca[r] for r in shared_res])
         rmsd_3pp0 = kabsch_rmsd(P, Q) if len(shared_res) >= 100 else np.nan
         core_res = [r for r in shared_res if (810 <= r <= 855) or (900 <= r <= 960)]
-        rmsd_core = kabsch_rmsd(
-            np.array([ca_map[r] for r in core_res]),
-            np.array([ref_ca[r] for r in core_res]),
-        ) if len(core_res) >= 60 else np.nan
+        max_disp_A = np.nan
+        max_disp_res = None
+        if len(core_res) >= 60:
+            P_core = np.array([ca_map[r] for r in core_res])
+            Q_core = np.array([ref_ca[r] for r in core_res])
+            R_c, Pm_c, Qm_c, rmsd_core = kabsch_transform(P_core, Q_core)
+            # Compute per-residue Ca displacement across all shared residues after C-lobe helical core fit
+            P_all_rot = ((P - Pm_c) @ R_c.T) + Qm_c
+            disps = np.linalg.norm(P_all_rot - Q, axis=1)
+            imax = int(np.argmax(disps))
+            max_disp_A = float(disps[imax])
+            max_disp_res = int(shared_res[imax])
+        else:
+            rmsd_core = np.nan
 
         # Exact charged-atom vs CA salt-bridge geometry: Lys753 (K745 EGFR) -- Glu770 (E762 EGFR)
         def get_atom_xyz(can_r: int, atom_names: list[str] | None = None) -> np.ndarray:
@@ -447,42 +604,83 @@ def main() -> None:
             bio_df[["x", "y", "z"]].to_numpy(dtype=np.float64),
             bio_df["element"].tolist(),
         )
-        # Full ASU ligand indices (quantifying crystal-packing occlusion!)
+        # Full ASU ligand indices
         lig_asu_idx = asu_df.index[(asu_df["comp_id"] == lig_code) & (asu_df["label_asym"] == lig_lasym)].tolist()
-        sasa_asu = compute_sasa_160(
-            lig_asu_idx,
-            asu_df[["x", "y", "z"]].to_numpy(dtype=np.float64),
-            asu_df["element"].tolist(),
-        )
+        asu_xyz = asu_df[["x", "y", "z"]].to_numpy(dtype=np.float64)
+        asu_el = asu_df["element"].tolist()
+        sasa_asu = compute_sasa_160(lig_asu_idx, asu_xyz, asu_el)
 
-        # Map atom_id -> SASA across monomer / bio1 / asu
+        # Full crystallographic lattice expansion (space-group symmetry mates + neighboring unit-cell translations)
+        lat_xyz, lat_el, n_lat_nbr = expand_crystal_lattice_neighbors(
+            asu_xyz, asu_el, lig_xyz, cell, space_group, cutoff=8.0
+        )
+        sasa_lat = compute_sasa_160(lig_asu_idx, lat_xyz, lat_el)
+
+        # Map atom_id -> SASA across monomer / bio1 / asu / crystal lattice
         mon_by_atom = {monomer_df.loc[i, "atom_id"]: sasa_mon[i] for i in lig_mon_idx}
         bio_by_atom = {bio_df.loc[i, "atom_id"]: sasa_bio[i] for i in lig_bio_idx}
         asu_by_atom = {asu_df.loc[i, "atom_id"]: sasa_asu[i] for i in lig_asu_idx}
+        lat_by_atom = {asu_df.loc[i, "atom_id"]: sasa_lat[i] for i in lig_asu_idx}
 
         tot_sasa_mon = sum(mon_by_atom.values())
         tot_sasa_bio = sum(bio_by_atom.values())
         tot_sasa_asu = sum(asu_by_atom.values())
+        tot_sasa_lat = sum(lat_by_atom.values())
         delta_bio_mon = tot_sasa_mon - tot_sasa_bio
         delta_asu_bio = tot_sasa_bio - tot_sasa_asu
+        delta_lat_occlusion = tot_sasa_asu - tot_sasa_lat
 
-        # Rank top exit-vector atoms & compute +2/+4/+6 A outward clearance from ligand centroid -> exit atom
+        # Rank top exit-vector atoms & compute BOTH centroid-ray AND chemically grounded bond-axis clearances
         lig_centroid = lig_xyz.mean(axis=0)
         prot_xyz_bio = bio_df[bio_df["group"] == "ATOM"][["x", "y", "z"]].to_numpy(dtype=np.float64)
+        lig_atom_xyz = {
+            r["atom_id"]: np.array([r["x"], r["y"], r["z"]], dtype=np.float64)
+            for _, r in lig0.iterrows()
+        }
         ranked_atoms = sorted(bio_by_atom.items(), key=lambda kv: kv[1], reverse=True)
         top_exit_atom, top_exit_sasa = ranked_atoms[0]
 
+        def compute_ray_clearances(origin: np.ndarray, direction: np.ndarray) -> dict[float, float]:
+            dn = np.linalg.norm(direction)
+            uv = direction / dn if dn > 1e-6 else np.array([1.0, 0.0, 0.0])
+            res_c: dict[float, float] = {}
+            for step in (2.0, 4.0, 6.0):
+                pt = origin + step * uv
+                res_c[step] = round(float(np.min(np.linalg.norm(prot_xyz_bio - pt[None, :], axis=1))), 2)
+            return res_c
+
+        # Explicit valence-bond exit axes for 8VB5 tucatinib (replaced oxazoline N2->C5 and retained anilide C6->N2)
+        explicit_bond_axes: list[tuple[str, str, str, str]] = []
+        if pdb_id == "8VB5":
+            explicit_bond_axes = [
+                ("N2->C5 (replaced oxazoline bond)", "N2", "C5", "C5"),
+                ("C6->N2 (retained C6-anilide bond)", "C6", "N2", "N2"),
+                ("C1->C2 (oxazoline methylene bond)", "C1", "C2", "C2"),
+            ]
+
         for rank_k, (aid, bio_a) in enumerate(ranked_atoms[:5], 1):
             row_a = lig0[lig0["atom_id"] == aid].iloc[0]
-            a_xyz = np.array([row_a["x"], row_a["y"], row_a["z"]], dtype=np.float64)
-            vec = a_xyz - lig_centroid
-            vnorm = np.linalg.norm(vec)
-            uvec = vec / vnorm if vnorm > 1e-6 else np.array([1.0, 0.0, 0.0])
-            clr = {}
-            for step in (2.0, 4.0, 6.0):
-                probe_pt = a_xyz + step * uvec
-                d_prot = float(np.min(np.linalg.norm(prot_xyz_bio - probe_pt[None, :], axis=1)))
-                clr[step] = round(d_prot, 2)
+            a_xyz = lig_atom_xyz[aid]
+            clr_cent = compute_ray_clearances(a_xyz, a_xyz - lig_centroid)
+            # Find bonded heavy-atom neighbor (< 1.95 A) most collinear with outward direction for valence-bond ray
+            nbrs = [
+                (oid, oxyz, float(np.linalg.norm(a_xyz - oxyz)))
+                for oid, oxyz in lig_atom_xyz.items()
+                if oid != aid and 0.9 < float(np.linalg.norm(a_xyz - oxyz)) < 1.95
+            ]
+            if nbrs:
+                # Choose bonded neighbor yielding maximum outward dot product with (a_xyz - centroid)
+                c_uv = (a_xyz - lig_centroid) / max(1e-6, float(np.linalg.norm(a_xyz - lig_centroid)))
+                best_nbr = max(
+                    nbrs,
+                    key=lambda t: float(np.dot((a_xyz - t[1]) / max(1e-6, t[2]), c_uv)),
+                )
+                b_lbl = f"{best_nbr[0]}->{aid}"
+                clr_bond = compute_ray_clearances(a_xyz, a_xyz - best_nbr[1])
+            else:
+                b_lbl = "centroid_only"
+                clr_bond = {2.0: np.nan, 4.0: np.nan, 6.0: np.nan}
+
             exit_rows.append(
                 {
                     "pdb_id": pdb_id,
@@ -494,12 +692,47 @@ def main() -> None:
                     "sasa_bio1_A2": round(bio_a, 2),
                     "sasa_monomer_A2": round(mon_by_atom.get(aid, np.nan), 2),
                     "sasa_asu_A2": round(asu_by_atom.get(aid, np.nan), 2),
+                    "sasa_lattice_A2": round(lat_by_atom.get(aid, np.nan), 2),
                     "bfactor": round(float(row_a["bfactor"]), 1) if np.isfinite(row_a["bfactor"]) else np.nan,
-                    "clearance_plus2A": clr[2.0],
-                    "clearance_plus4A": clr[4.0],
-                    "clearance_plus6A": clr[6.0],
+                    "clearance_plus2A": clr_cent[2.0],
+                    "clearance_plus4A": clr_cent[4.0],
+                    "clearance_plus6A": clr_cent[6.0],
+                    "bond_axis_label": b_lbl,
+                    "bond_clearance_plus2A": clr_bond[2.0],
+                    "bond_clearance_plus4A": clr_bond[4.0],
+                    "bond_clearance_plus6A": clr_bond[6.0],
                 }
             )
+
+        # Also export explicit chemical attachment bond axes for 8VB5 (N2->C5 and C6->N2)
+        for ax_lbl, a_from, a_to, origin_atom in explicit_bond_axes:
+            if a_from in lig_atom_xyz and a_to in lig_atom_xyz:
+                o_xyz = lig_atom_xyz[origin_atom]
+                clr_ax = compute_ray_clearances(o_xyz, lig_atom_xyz[a_to] - lig_atom_xyz[a_from])
+                clr_c = compute_ray_clearances(o_xyz, o_xyz - lig_centroid)
+                r_o = lig0[lig0["atom_id"] == origin_atom].iloc[0]
+                exit_rows.append(
+                    {
+                        "pdb_id": pdb_id,
+                        "protein_state": protein_state,
+                        "ligand_ccd": lig_code,
+                        "rank": 0,
+                        "atom_id": origin_atom,
+                        "element": r_o["element"],
+                        "sasa_bio1_A2": round(bio_by_atom.get(origin_atom, np.nan), 2),
+                        "sasa_monomer_A2": round(mon_by_atom.get(origin_atom, np.nan), 2),
+                        "sasa_asu_A2": round(asu_by_atom.get(origin_atom, np.nan), 2),
+                        "sasa_lattice_A2": round(lat_by_atom.get(origin_atom, np.nan), 2),
+                        "bfactor": round(float(r_o["bfactor"]), 1) if np.isfinite(r_o["bfactor"]) else np.nan,
+                        "clearance_plus2A": clr_c[2.0],
+                        "clearance_plus4A": clr_c[4.0],
+                        "clearance_plus6A": clr_c[6.0],
+                        "bond_axis_label": ax_lbl,
+                        "bond_clearance_plus2A": clr_ax[2.0],
+                        "bond_clearance_plus4A": clr_ax[4.0],
+                        "bond_clearance_plus6A": clr_ax[6.0],
+                    }
+                )
 
         # Disordered activation loop / missing residues check (canonical 863-890)
         resolved_aloop = sum(1 for r in range(863, 891) if r in ca_map)
@@ -512,11 +745,14 @@ def main() -> None:
                 "ligand_ccd": lig_code,
                 "ligand_description": lig_desc,
                 "method": meth,
+                "space_group": space_group,
                 "resolution_A": round(res_val, 2) if res_val else np.nan,
                 "n_asu_protein_chains": len(prot_chains),
                 "bioassembly1_n_ops": len(bio_ops),
                 "kabsch_ca_rmsd_vs_3PP0_A": round(rmsd_3pp0, 3) if np.isfinite(rmsd_3pp0) else np.nan,
                 "core_clobe_rmsd_vs_3PP0_A": round(rmsd_core, 3) if np.isfinite(rmsd_core) else np.nan,
+                "max_ca_disp_clobe_fit_A": round(max_disp_A, 2) if np.isfinite(max_disp_A) else np.nan,
+                "max_ca_disp_resnum": max_disp_res if max_disp_res is not None else np.nan,
                 "n_aligned_ca": len(shared_res),
                 "k753_e770_charged_nz_oe_A": round(sb_charged, 2) if np.isfinite(sb_charged) else np.nan,
                 "k753_e770_ca_ca_A": round(sb_ca, 2) if np.isfinite(sb_ca) else np.nan,
@@ -530,8 +766,11 @@ def main() -> None:
                 "lig_total_sasa_bio1_A2": round(tot_sasa_bio, 2),
                 "lig_total_sasa_monomer_A2": round(tot_sasa_mon, 2),
                 "lig_total_sasa_asu_A2": round(tot_sasa_asu, 2),
+                "lig_total_sasa_crystal_lattice_A2": round(tot_sasa_lat, 2),
                 "delta_sasa_bio1_vs_monomer_A2": round(delta_bio_mon, 2),
-                "delta_sasa_asu_packing_A2": round(delta_asu_bio, 2),
+                "delta_sasa_asu_vs_bio1_A2": round(delta_asu_bio, 2),
+                "delta_sasa_crystal_lattice_occlusion_A2": round(delta_lat_occlusion, 2),
+                "n_crystal_lattice_neighbor_atoms": n_lat_nbr,
                 "top_exit_atom": top_exit_atom,
                 "top_exit_sasa_bio1_A2": round(top_exit_sasa, 2),
                 "missing_aloop_residues_863_890": missing_aloop,
@@ -583,48 +822,64 @@ def main() -> None:
                         }
                     )
 
-    # ---------- ECD / Antibody / Heterodimer Interface Burial Audit ----------
+    # ---------- ECD / Antibody / Heterodimer Interface Burial Audit (Strict UniProt P04626 Chain Selection) ----------
+    def compute_one_sided_burial(prot_df: pd.DataFrame, target_ch: str, partner_chs: set[str]) -> tuple[float, int]:
+        sub_df = prot_df[prot_df["auth_asym"].isin({target_ch} | partner_chs)].reset_index(drop=True)
+        h_idx = sub_df.index[sub_df["auth_asym"] == target_ch].tolist()
+        o_idx = sub_df.index[sub_df["auth_asym"].isin(partner_chs)].tolist()
+        if not h_idx or not o_idx:
+            return np.nan, 0
+        all_xyz = sub_df[["x", "y", "z"]].to_numpy(dtype=np.float64)
+        all_el = sub_df["element"].tolist()
+        h_xyz = all_xyz[h_idx]
+        o_xyz = all_xyz[o_idx]
+        near_h_local = [
+            li for li in range(len(h_idx))
+            if float(np.min(np.sum((o_xyz - h_xyz[li]) ** 2, axis=1))) < 8.5 * 8.5
+        ]
+        if not near_h_local:
+            return 0.0, 0
+        near_h_global = [h_idx[li] for li in near_h_local]
+        s_cplx = compute_sasa_160(near_h_global, all_xyz, all_el)
+        h_only_df = sub_df[sub_df["auth_asym"] == target_ch].reset_index(drop=True)
+        s_mono = compute_sasa_160(
+            near_h_local,
+            h_only_df[["x", "y", "z"]].to_numpy(dtype=np.float64),
+            h_only_df["element"].tolist(),
+        )
+        buried = sum(max(0.0, s_mono[li] - s_cplx[h_idx[li]]) for li in near_h_local)
+        iface_seqs = {
+            h_only_df.loc[li, "auth_seq"]
+            for li in near_h_local
+            if s_mono[li] - s_cplx[h_idx[li]] > 1.0
+        }
+        return float(buried), len(iface_seqs)
+
     ecd_rows = []
-    for pdb_id, desc, meth_lbl, exp_res in ECD_SPECS:
-        df, meth, res_val, bio_asyms, bio_ops = load_cif_atoms(pdb_id)
+    for pdb_id, desc, meth_lbl, exp_res, primary_partner_desc in ECD_SPECS:
+        df, meth, res_val, bio_asyms, bio_ops, cif_text = load_cif_atoms(pdb_id)
         prot = df[(df["group"] == "ATOM") & (df["label_asym"].isin(bio_asyms) if bio_asyms else True)].reset_index(drop=True)
         chains = sorted(prot["auth_asym"].unique())
-        # Compute monomer vs complex SASA on CA/all heavy atoms for each chain (fast exact 160-pt on heavy atoms if <18k atoms, else exact per-chain)
-        all_xyz = prot[["x", "y", "z"]].to_numpy(dtype=np.float64)
-        all_el = prot["element"].tolist()
-        # Identify longest HER2 chain(s) (>= 400 residues) vs partner/Fab chains
         ch_lens = {ch: int(prot[prot["auth_asym"] == ch]["auth_seq"].nunique()) for ch in chains}
-        her2_ch = max(chains, key=lambda ch: ch_lens[ch])
-        # Compute interface atoms (within 5.0 A of any other chain) and exact buried SASA of HER2 chain
-        h_idx = prot.index[prot["auth_asym"] == her2_ch].tolist()
-        o_idx = prot.index[prot["auth_asym"] != her2_ch].tolist()
-        buried_area = np.nan
-        n_iface_res = 0
-        if h_idx and o_idx:
-            h_xyz = all_xyz[h_idx]
-            o_xyz = all_xyz[o_idx]
-            # Fast bounding-box pre-filter for atoms within 8.5 A of other chains (only those can change SASA)
-            near_h_local = []
-            for li in range(len(h_idx)):
-                d2 = np.sum((o_xyz - h_xyz[li]) ** 2, axis=1)
-                if np.min(d2) < 8.5 * 8.5:
-                    near_h_local.append(li)
-            if near_h_local:
-                near_h_global = [h_idx[li] for li in near_h_local]
-                # SASA in complex vs isolated HER2 chain
-                s_cplx = compute_sasa_160(near_h_global, all_xyz, all_el)
-                h_only_df = prot[prot["auth_asym"] == her2_ch].reset_index(drop=True)
-                s_mono = compute_sasa_160(
-                    near_h_local,
-                    h_only_df[["x", "y", "z"]].to_numpy(dtype=np.float64),
-                    h_only_df["element"].tolist(),
-                )
-                buried_area = sum(max(0.0, s_mono[li] - s_cplx[h_idx[li]]) for li in near_h_local)
-                iface_seqs = set()
-                for li in near_h_local:
-                    if s_mono[li] - s_cplx[h_idx[li]] > 1.0:
-                        iface_seqs.add(h_only_df.loc[li, "auth_seq"])
-                n_iface_res = len(iface_seqs)
+
+        # Select HER2 strictly via UniProt P04626 annotation from _struct_ref_seq (NEVER longest-chain heuristic!)
+        uniprot_map = parse_uniprot_chains(cif_text, "P04626")
+        her2_annotated = sorted(c for c in uniprot_map.get("P04626", set()) if c in chains)
+        assert her2_annotated, f"No UniProt P04626 chain found in {pdb_id} BioAssembly 1!"
+        her2_ch = her2_annotated[0]
+        all_partners = {c for c in chains if c != her2_ch}
+
+        buried_all, n_res_all = compute_one_sided_burial(prot, her2_ch, all_partners)
+
+        # Pairwise HER2-vs-HER3 burial for 7MN8 (selecting HER3 strictly via UniProt P21860); else primary partner set
+        if pdb_id == "7MN8":
+            her3_chs = {c for c in uniprot_map.get("P21860", set()) if c in chains}
+            assert her3_chs == {"A"}, f"Expected 7MN8 HER3 P21860 on chain A, got {her3_chs}"
+            buried_pair, n_res_pair = compute_one_sided_burial(prot, her2_ch, her3_chs)
+            pair_chs_str = ",".join(sorted(her3_chs))
+        else:
+            buried_pair, n_res_pair = buried_all, n_res_all
+            pair_chs_str = ",".join(sorted(all_partners))
 
         ecd_rows.append(
             {
@@ -634,10 +889,15 @@ def main() -> None:
                 "resolution_A": round(res_val, 2) if res_val else exp_res,
                 "n_bioassembly1_chains": len(chains),
                 "primary_her2_chain": her2_ch,
+                "primary_her2_uniprot": "P04626",
                 "primary_her2_residues": ch_lens[her2_ch],
-                "partner_chains": ",".join(c for c in chains if c != her2_ch),
-                "her2_buried_interface_sasa_A2": round(buried_area, 1) if np.isfinite(buried_area) else np.nan,
-                "her2_interface_residue_count": n_iface_res,
+                "all_partner_chains": ",".join(sorted(all_partners)),
+                "her2_buried_all_partners_sasa_A2": round(buried_all, 1) if np.isfinite(buried_all) else np.nan,
+                "her2_interface_res_all_partners": n_res_all,
+                "primary_partner_label": primary_partner_desc,
+                "primary_partner_chains": pair_chs_str,
+                "her2_buried_primary_partner_sasa_A2": round(buried_pair, 1) if np.isfinite(buried_pair) else np.nan,
+                "her2_interface_res_primary_partner": n_res_pair,
             }
         )
 
@@ -651,14 +911,14 @@ def main() -> None:
     lys_df.to_csv(BASE_DIR / "erbb2_pdb_lysines.csv", index=False)
     ecd_df.to_csv(BASE_DIR / "erbb2_pdb_ecd_interfaces.csv", index=False)
 
-    print("=== KINASE DOMAIN 3D STRUCTURE & SASA SUMMARY ===")
-    print(sum_df[["pdb_id","protein_state","ligand_ccd","resolution_A","kabsch_ca_rmsd_vs_3PP0_A","k753_e770_charged_nz_oe_A","lig_to_s783_or_c775_polar_A","lig_to_c805_sg_A","covalent_c805_bound","lig_total_sasa_bio1_A2","delta_sasa_asu_packing_A2","top_exit_atom","top_exit_sasa_bio1_A2"]].to_string(index=False))
-    print("\n=== TOP EXIT VECTORS (RANK 1-3 PER KINASE) ===")
-    print(exit_df[exit_df["rank"] <= 3].to_string(index=False))
+    print("=== KINASE DOMAIN 3D STRUCTURE, CRYSTAL-LATTICE PACKING & SASA SUMMARY ===")
+    print(sum_df[["pdb_id","protein_state","ligand_ccd","space_group","resolution_A","core_clobe_rmsd_vs_3PP0_A","max_ca_disp_clobe_fit_A","k753_e770_charged_nz_oe_A","lig_to_s783_or_c775_polar_A","lig_to_c805_sg_A","lig_total_sasa_asu_A2","lig_total_sasa_crystal_lattice_A2","delta_sasa_crystal_lattice_occlusion_A2","top_exit_atom","top_exit_sasa_bio1_A2"]].to_string(index=False))
+    print("\n=== TOP EXIT VECTORS (RANK 0-2 PER KINASE: CENTROID VS BOND AXIS) ===")
+    print(exit_df[exit_df["rank"] <= 2][["pdb_id","rank","atom_id","sasa_bio1_A2","clearance_plus2A","clearance_plus4A","clearance_plus6A","bond_axis_label","bond_clearance_plus2A","bond_clearance_plus4A","bond_clearance_plus6A"]].to_string(index=False))
     print("\n=== SOLVENT-EXPOSED LYSINES ON 8VB5 (TUCATINIB) & 8U8X (W9N) ===")
     print(lys_df[lys_df["pdb_id"].isin(["8VB5", "8U8X"])].head(24).to_string(index=False))
-    print("\n=== HER2 ECD / ANTIBODY / HETERODIMER INTERFACES ===")
-    print(ecd_df.to_string(index=False))
+    print("\n=== HER2 (UNIPROT P04626) ECD / ANTIBODY / HETERODIMER INTERFACES ===")
+    print(ecd_df[["pdb_id","primary_her2_chain","primary_her2_residues","all_partner_chains","her2_buried_all_partners_sasa_A2","her2_interface_res_all_partners","primary_partner_chains","her2_buried_primary_partner_sasa_A2","her2_interface_res_primary_partner"]].to_string(index=False))
 
 
 if __name__ == "__main__":

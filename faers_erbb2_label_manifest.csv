@@ -1,0 +1,11 @@
+brand,generic,xml_filename,set_id,version_number,xml_effective_time,dailymed_pub_date,required_phrase_verified,key_sections
+ENHERTU,fam-trastuzumab deruxtecan-nxki,enhertu_7e67e73e-ddf4-4e4d-8b50-09d7514910b6.xml,7e67e73e-ddf4-4e4d-8b50-09d7514910b6,28,20260515,2026-05-28,True,Boxed Warning; §1.1–1.2 (Breast05/09/11); §5.1 ILD
+KADCYLA,ado-trastuzumab emtansine,kadcyla_23f3c1f4-0fc8-4804-a9e3-04cf25dd302e.xml,23f3c1f4-0fc8-4804-a9e3-04cf25dd302e,35,20260401,2026-04-03,True,Boxed Warning (Hepatotoxicity/LVD); §§5.6–5.7 Hemorrhage/Thrombocytopenia
+TUKYSA,tucatinib,tukysa_f27eb1b9-b7fc-424e-988f-84dd7bb195a3.xml,f27eb1b9-b7fc-424e-988f-84dd7bb195a3,10,20261014,2026-10-19,True,Boxed Warning (Severe/Fatal Hepatotoxicity Oct 2026); §1.1 HER2CLIMB-05; §7.1 CYP2C8/CYP3A4
+NERLYNX,neratinib,nerlynx_d1e41dcf-e82a-47c2-a0ad-6c6eef621834.xml,d1e41dcf-e82a-47c2-a0ad-6c6eef621834,19,20260702,2026-07-06,True,§5.1 Diarrhea (95% ExteNET without mandatory prophylaxis)
+TYKERB,lapatinib,tykerb_eee37f88-ec6a-4c30-b8aa-e2c71f93088c.xml,eee37f88-ec6a-4c30-b8aa-e2c71f93088c,14,20260127,2026-01-28,True,Boxed Warning (Hepatotoxicity); §5.2 Diarrhea; §5.3 LVEF
+ZIIHERA,zanidatamab-hrii,ziihera_2_ae5d9425-fae5-4541-a158-150998343348.xml,ae5d9425-fae5-4541-a158-150998343348,3,20260824,2026-08-27,True,Boxed Warning (Diarrhea in fluoropyrimidine/platinum combo ± tislelizumab; Embryo-Fetal); §1.1 1L GEA regular approval; §1.2 BTC accelerated approval; §§5.3–5.4 LVD/IRR
+HERNEXEOS,zongertinib,hernexeos_d3fabf12-354e-4e5c-b5de-20fdb579b783.xml,d3fabf12-354e-4e5c-b5de-20fdb579b783,7,20260813,2026-08-17,True,§1 NSCLC HER2 TKD accelerated approval; §5.1 Hepatotoxicity; §5.2 LVD; §5.3 ILD
+HYRNUO,sevabertinib,hyrnuo_d7a11334-6e7a-445b-9a16-bdcd9acbe61f.xml,d7a11334-6e7a-445b-9a16-bdcd9acbe61f,10,20260917,2026-09-23,True,§1 NSCLC HER2 TKD accelerated approval; §5.1 Diarrhea (89% pooled incidence)
+HERCEPTIN (IV),trastuzumab (intravenous),herceptin_iv_492dbdb2-077e-4064-bff3-372d6af0a7a2.xml,492dbdb2-077e-4064-bff3-372d6af0a7a2,27,20260529,2026-06-03,True,"Boxed Warning (Cardiomyopathy, Infusion Reactions, Pulmonary Toxicity)"
+PERJETA,pertuzumab,perjeta_17f85d17-ab71-4f5b-9fe3-0b8c822f69ff.xml,17f85d17-ab71-4f5b-9fe3-0b8c822f69ff,27,20260430,2026-05-04,True,Boxed Warning (LVD/Embryo-Fetal); §5.1 Left Ventricular Dysfunction

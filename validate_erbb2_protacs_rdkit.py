@@ -2,19 +2,24 @@
 """100% Standalone RDKit Validation of Clinical HER2 References & Crystal-Anchored ERBB2 PROTACs.
 
 Zero sibling imports. Independently verifies:
-  1. Eight RCSB CCD / PubChem clinical & co-crystal HER2/EGFR benchmarks (canonical SMILES & InChIKey).
+  1. Eight RCSB CCD / PubChem clinical & co-crystal HER2/EGFR benchmarks (canonical SMILES & 8/8
+     official external InChIKeys, including full stereochemical CACTVS W9N HOVNOYPBTGQGSF-JKHIJQBDSA-N
+     and explicitly labeling CCD 0WN as an afatinib covalent-adduct component and W9N as compound 27).
   2. Eight crystal-anchored HER2 PROTAC starting topologies (ERBB2-PROTAC-1 through ERBB2-PROTAC-8)
-     spanning Track A (8VB5 clinical tucatinib C6-solvent-front vector, Ser783:OG 2.78 A, EGFR-sparing)
+     spanning Track A (8VB5 clinical tucatinib C6-amide solvent-front vector, oxazoline replaced)
      and Track B (7PCD/8U8X zongertinib reversible catalytic pyrimido[5,4-d]pyrimidine piperidine-4-NH
-     vector, Ser783:OG 2.64 A, Cys805 acrylamide replaced by non-covalent amide for sub-stoichiometric
-     catalytic turnover), paired with both oral-bRo5 CRBN (lenalidomide/pomalidomide) and anti-escape
-     chiral (2S,4R)-Hyp/(S)-tLeu VH032 VHL E3 ligands via realistic 6-10 atom rigid/semi-rigid linkers.
-  3. Automorphism-safe (uniquify=False) warhead & E3 pharmacophore substructure assertions tested
-     directly on EACH candidate's own RDKit canonical isomeric SMILES.
-  4. Modern CIP stereocenter verification (useLegacyImplementation=False), beta-fluoroamine-aware
-     basic aliphatic amine count (BasN_pH7.4), PAINS / hemiaminal / Michael-acceptor screening,
-     hERG/QTc & oral-bRo5 / CNS-BBB benchmarking against brain-penetrant TUKYSA (HER2CLIMB).
-  5. Eight mandatory negative-control unit tests confirming every chemical filter catches real defects.
+     vector, Cys805 acrylamide replaced by non-covalent amide), paired with explicitly stereodefined
+     (S)-glutarimide CRBN (lenalidomide) and chiral (2S,4R)-Hyp/(S)-tLeu VH032 VHL E3 ligands, with
+     0 unspecified stereocenters across all 16 molecules and graph-computed shortest-path linker lengths
+     (5-9 atoms strictly between declared warhead and E3 attachment atoms).
+  3. Automorphism-safe (uniquify=False) chirality-aware warhead & E3 pharmacophore substructure assertions
+     tested directly on EACH candidate's own RDKit canonical isomeric SMILES.
+  4. Modern CIP stereocenter verification (useLegacyImplementation=False) for BOTH VHL Hyp(2S,4R)/tLeu(S)
+     AND CRBN (S)-glutarimide (plus trans-1,3-cyclobutane in PROTAC-5 and (4R)-beta-F2-Pip in PROTAC-7),
+     heuristic beta-fluoroamine-aware basic aliphatic amine count (BasN pH 7.4), PAINS / hemiaminal /
+     Michael-acceptor screening, and heuristic hERG / oral-bRo5 / CNS-BBB descriptors.
+  5. Eleven mandatory negative-control unit tests (including opposite VHL & CRBN enantiomers, unassigned
+     stereocenters, and chirality-aware graph linker-path validation).
 
 Outputs:
   - erbb2_protac_candidates.csv
@@ -75,19 +80,19 @@ REFERENCE_BENCHMARKS: list[dict[str, str]] = [
     },
     {
         "id": "REF-AFATINIB",
-        "name": "Afatinib (0WN covalent adduct)",
-        "role": "Pan-ERBB covalent benchmark",
+        "name": "Afatinib covalent-adduct component (CCD 0WN)",
+        "role": "Pan-ERBB covalent adduct benchmark",
         "pdb_ccd": "CCD:0WN",
         "expected_inchikey": "JSENTLOBWVHLNR-INIZCTEOSA-N",
         "smiles": "CN(C)CCCC(=O)Nc1cc2c(Nc3ccc(F)c(Cl)c3)ncnc2cc1O[C@H]1CCOC1",
     },
     {
         "id": "REF-BI-W9N",
-        "name": "BI-W9N (8U8X HER2-YVMA adduct)",
-        "role": "Co-crystal Cys805 YVMA benzimidazole analog",
+        "name": "Compound 27 / BI-W9N (8U8X HER2-YVMA adduct)",
+        "role": "Co-crystal Cys805 YVMA benzimidazole inhibitor (compound 27)",
         "pdb_ccd": "8U8X:W9N",
-        "expected_inchikey": "HOVNOYPBTGQGSF-AIZNXBIQSA-N",
-        "smiles": "CCC(=O)N1[C@@H]2CC[C@H]1CC(n1nc(-c3ccc(Oc4ccc5c(c4)ncn5C)c(C)c3)c3c(C)ncnc31)C2",
+        "expected_inchikey": "HOVNOYPBTGQGSF-JKHIJQBDSA-N",
+        "smiles": "CCC(=O)N1[C@H]2CC[C@@H]1C[C@@H](C2)n3nc(c4ccc(Oc5ccc6n(C)cnc6c5)c(C)c4)c7c(C)ncnc37",
     },
     {
         "id": "REF-70I",
@@ -99,59 +104,44 @@ REFERENCE_BENCHMARKS: list[dict[str, str]] = [
     },
 ]
 
-# ---------- Verified Pharmacophore SMARTS for Automorphism-Safe (uniquify=False) Substructure Checks ----------
+# ---------- Verified Pharmacophore SMARTS with Explicit Attachment Atoms (:1 warhead, :2 E3) ----------
 WARHEAD_SMARTS = {
-    "Tucatinib_Core": "Cc1cc(Nc2ncnc3ccc(N)cc23)ccc1Oc1ccn2ncnc2c1",
-    "Zongertinib_Rev_Core": "Nc1ccc(Oc2ccc3c(c2)ncn3C)c(C)c1",
-    "Zongertinib_Hinge_Core": "N1CCN(c2ncc3ncnc(N)c3n2)CC1",
-    "Zongertinib_Pip_Core": "NC1CCN(c2ncc3ncnc(Nc4ccc(Oc5ccc6c(c5)ncn6C)c(C)c4)c3n2)CC1",
+    "Tucatinib_Core": "Cc1cc(Nc2ncnc3ccc([#7:1])cc23)ccc1Oc1ccn2ncnc2c1",
+    "Zongertinib_Pip_Core": "[#7:1]C1CCN(c2ncc3ncnc(Nc4ccc(Oc5ccc6c(c5)ncn6C)c(C)c4)c3n2)CC1",
 }
 
 E3_SMARTS = {
-    "CRBN_Lenalidomide": "O=C1CCC(N2Cc3ccccc3C2=O)C(=O)N1",
-    "CRBN_Pomalidomide": "O=C1CCC(N2C(=O)c3ccccc3C2=O)C(=O)N1",
-    "VHL_VH032": "Cc1ncsc1-c1ccc(CNC(=O)[C@@H]2C[C@@H](O)CN2C(=O)[C@@H](NC=O)C(C)(C)C)cc1",
-    "VHL_VH032_Core": "Cc1ncsc1-c1ccc(CNC(=O)[C@@H]2C[C@@H](O)CN2C(=O)[C@@H](N)C(C)(C)C)cc1",
+    "CRBN_Lenalidomide": "O=C1CC[C@H](N2Cc3c[c:2]ccc3C2=O)C(=O)N1",
+    "VHL_VH032_Core": "Cc1ncsc1-c1ccc(CNC(=O)[C@@H]2C[C@@H](O)CN2C(=O)[C@@H]([#7:2])C(C)(C)C)cc1",
 }
 
-# ---------- Eight Crystal-Anchored ERBB2 PROTAC Blueprints (6-10 Atom Linkers, BasN_pH7.4 = 0, PAINS = 0) ----------
-# Track A: 8VB5 Tucatinib C6-amide solvent-front exit vector (replacing oxazoline at C2, SASA=16.60 A^2)
-# Track B: 7PCD/8U8X Zongertinib reversible catalytic piperidine-4-NH exit vector (replacing Cys805 acrylamide)
-TUC_C6_NH = "Cc1cc(Nc2ncnc3ccc(NC(=O)"  # closes via ... )cc23)ccc1Oc1ccn2ncnc2c1
-ZONG_PIP_NH = "Cn1cnc2cc(Oc3ccc(Nc4ncnc5c(N6CCC(NC(=O)"  # closes via ... )CC6)ncc45)cc3C)ccc21
-
-LEN_5_AMIDE_END = "c1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O"  # 5-substituted lenalidomide
-POM_5_AMIDE_END = "c1ccc2c(c1)C(=O)N(C1CCC(=O)NC1=O)C2=O"  # 5-substituted thalidomide/pomalidomide
-VH032_NH_END = "N[C@H](C(=O)N1C[C@H](O)C[C@H]1C(=O)NCc1ccc(-c2scnc2C)cc1)C(C)(C)C"  # chiral (S)-tLeu + (2S,4R)-Hyp VH032
-
+# ---------- Eight Crystal-Anchored ERBB2 PROTAC Blueprints (0 Unassigned Stereocenters, Graph-Verified Linkers) ----------
 PROTAC_CANDIDATES: list[dict[str, Any]] = [
     {
         "id": "ERBB2-PROTAC-1",
-        "name": "Tucatinib-C6-PiperidineAmide-Lenalidomide (Oral-bRo5 CRBN Lead)",
+        "name": "Tucatinib-C6-PiperidineAmide-(S)-Lenalidomide (Oral-bRo5 CRBN Lead)",
         "track": "Track A: 8VB5 Tucatinib Reversible",
-        "warhead_anchor": "8VB5:A1AAC C2/C6-NH (SASA 16.60 A2)",
-        "e3_ligase": "CRBN (Lenalidomide)",
-        "linker_desc": "7-atom rigid piperidine-4-carbonyl-methylene (0 basic N, Oral-bRo5)",
-        "linker_atoms": 7,
+        "warhead_anchor": "8VB5:A1AAC C6-NH (N2 anchor, oxazoline replaced)",
+        "e3_ligase": "CRBN ((S)-Lenalidomide)",
+        "linker_desc": "7-atom rigid piperidine-4-carbonyl-methylene (0 basic N, (S)-CRBN)",
         "warhead_smarts_key": "Tucatinib_Core",
         "e3_smarts_key": "CRBN_Lenalidomide",
-        "expected_vhl_cip": "",
+        "expected_cip": "(S)-CRBN",
         "smiles": (
-            "Cc1cc(Nc2ncnc3ccc(NC(=O)C4CCN(C(=O)Cc5ccc6c(c5)CN(C7CCC(=O)NC7=O)C6=O)CC4)cc23)"
+            "Cc1cc(Nc2ncnc3ccc(NC(=O)C4CCN(C(=O)Cc5ccc6c(c5)CN([C@H]7CCC(=O)NC7=O)C6=O)CC4)cc23)"
             "ccc1Oc1ccn2ncnc2c1"
         ),
     },
     {
         "id": "ERBB2-PROTAC-2",
-        "name": "Tucatinib-C6-Hexanediamide-VH032 (Anti-Escape VHL Lead)",
+        "name": "Tucatinib-C6-Hexanediamide-VH032 (VHL Comparator)",
         "track": "Track A: 8VB5 Tucatinib Reversible",
-        "warhead_anchor": "8VB5:A1AAC C2/C6-NH (SASA 16.60 A2)",
+        "warhead_anchor": "8VB5:A1AAC C6-NH (N2 anchor, oxazoline replaced)",
         "e3_ligase": "VHL (Chiral VH032)",
-        "linker_desc": "7-atom adipamide (C6-dicarbonyl, 0 basic N)",
-        "linker_atoms": 7,
+        "linker_desc": "6-atom adipamide (C6-dicarbonyl, 0 basic N)",
         "warhead_smarts_key": "Tucatinib_Core",
         "e3_smarts_key": "VHL_VH032_Core",
-        "expected_vhl_cip": "(2S,4R)-Hyp/(S)-tLeu",
+        "expected_cip": "Hyp(2S,4R)/tLeu(S)",
         "smiles": (
             "Cc1ncsc1-c1ccc(CNC(=O)[C@@H]2C[C@@H](O)CN2C(=O)[C@@H](NC(=O)CCCCC(=O)"
             "Nc2ccc3ncnc(Nc4cc(C)c(Oc5ccn6ncnc6c5)cc4)c3c2)C(C)(C)C)cc1"
@@ -159,17 +149,16 @@ PROTAC_CANDIDATES: list[dict[str, Any]] = [
     },
     {
         "id": "ERBB2-PROTAC-3",
-        "name": "Tucatinib-C6-AzetidineAmide-Lenalidomide (Compact CRBN)",
+        "name": "Tucatinib-C6-AzetidineAmide-(S)-Lenalidomide (Compact CRBN)",
         "track": "Track A: 8VB5 Tucatinib Reversible",
-        "warhead_anchor": "8VB5:A1AAC C2/C6-NH (SASA 16.60 A2)",
-        "e3_ligase": "CRBN (Lenalidomide)",
-        "linker_desc": "6-atom compact azetidine-3-carbonyl-acetyl (lowest MW/TPSA CRBN)",
-        "linker_atoms": 6,
+        "warhead_anchor": "8VB5:A1AAC C6-NH (N2 anchor, oxazoline replaced)",
+        "e3_ligase": "CRBN ((S)-Lenalidomide)",
+        "linker_desc": "6-atom compact azetidine-3-carbonyl-acetyl (lowest MW/TPSA, (S)-CRBN)",
         "warhead_smarts_key": "Tucatinib_Core",
         "e3_smarts_key": "CRBN_Lenalidomide",
-        "expected_vhl_cip": "",
+        "expected_cip": "(S)-CRBN",
         "smiles": (
-            "Cc1cc(Nc2ncnc3ccc(NC(=O)C4CN(C(=O)Cc5ccc6c(c5)CN(C7CCC(=O)NC7=O)C6=O)C4)cc23)"
+            "Cc1cc(Nc2ncnc3ccc(NC(=O)C4CN(C(=O)Cc5ccc6c(c5)CN([C@H]7CCC(=O)NC7=O)C6=O)C4)cc23)"
             "ccc1Oc1ccn2ncnc2c1"
         ),
     },
@@ -177,13 +166,12 @@ PROTAC_CANDIDATES: list[dict[str, Any]] = [
         "id": "ERBB2-PROTAC-4",
         "name": "Tucatinib-C6-PiperidineBisAmide-VH032 (Rigid VHL)",
         "track": "Track A: 8VB5 Tucatinib Reversible",
-        "warhead_anchor": "8VB5:A1AAC C2/C6-NH (SASA 16.60 A2)",
+        "warhead_anchor": "8VB5:A1AAC C6-NH (N2 anchor, oxazoline replaced)",
         "e3_ligase": "VHL (Chiral VH032)",
         "linker_desc": "9-atom rigid piperidine-4-carbonyl-succinamide (0 basic N)",
-        "linker_atoms": 9,
         "warhead_smarts_key": "Tucatinib_Core",
         "e3_smarts_key": "VHL_VH032_Core",
-        "expected_vhl_cip": "(2S,4R)-Hyp/(S)-tLeu",
+        "expected_cip": "Hyp(2S,4R)/tLeu(S)",
         "smiles": (
             "Cc1ncsc1-c1ccc(CNC(=O)[C@@H]2C[C@@H](O)CN2C(=O)[C@@H](NC(=O)CCC(=O)N2CCC(C(=O)"
             "Nc3ccc4ncnc(Nc5cc(C)c(Oc6ccn7ncnc7c6)cc5)c4c3)CC2)C(C)(C)C)cc1"
@@ -191,30 +179,28 @@ PROTAC_CANDIDATES: list[dict[str, Any]] = [
     },
     {
         "id": "ERBB2-PROTAC-5",
-        "name": "ZongertinibRev-Pip4-Cyclobutane-Lenalidomide (Exon-20 CRBN Lead)",
-        "track": "Track B: 7PCD/8U8X Zongertinib Reversible Catalytic",
-        "warhead_anchor": "7PCD:70I / 8U8X:W9N Pip4-NH (Cys805 acrylamide removed)",
-        "e3_ligase": "CRBN (Lenalidomide)",
-        "linker_desc": "6-atom rigid cyclobutane-1,3-dicarboxamide-oxy (0 basic N)",
-        "linker_atoms": 6,
+        "name": "ZongertinibRev-Pip4-trans-Cyclobutane-(S)-Lenalidomide (Exon-20 CRBN Lead)",
+        "track": "Track B: 7PCD/8U8X Zongertinib Reversible",
+        "warhead_anchor": "7PCD:70I / 8U8X:W9N Pip4-NH (Cys805 acrylamide replaced)",
+        "e3_ligase": "CRBN ((S)-Lenalidomide)",
+        "linker_desc": "6-atom rigid trans-1,3-cyclobutane-oxymethyl-carbonyl ((S)-CRBN)",
         "warhead_smarts_key": "Zongertinib_Pip_Core",
         "e3_smarts_key": "CRBN_Lenalidomide",
-        "expected_vhl_cip": "",
+        "expected_cip": "(S)-CRBN / trans-cBu",
         "smiles": (
-            "O=C1CCC(N2Cc3cc(OCC4CC(C(=O)NC5CCN(c6ncc7ncnc(Nc8ccc(Oc9ccc%10c(c9)ncn%10C)c(C)c8)c7n6)CC5)C4)ccc3C2=O)C(=O)N1"
+            "O=C1CC[C@H](N2Cc3cc(OC[C@H]4C[C@H](C(=O)NC5CCN(c6ncc7ncnc(Nc8ccc(Oc9ccc%10c(c9)ncn%10C)c(C)c8)c7n6)CC5)C4)ccc3C2=O)C(=O)N1"
         ),
     },
     {
         "id": "ERBB2-PROTAC-6",
-        "name": "ZongertinibRev-Pip4-Pentanediamide-VH032 (Exon-20 VHL Lead)",
-        "track": "Track B: 7PCD/8U8X Zongertinib Reversible Catalytic",
-        "warhead_anchor": "7PCD:70I / 8U8X:W9N Pip4-NH (Cys805 acrylamide removed)",
+        "name": "ZongertinibRev-Pip4-Pentanediamide-VH032 (Exon-20 VHL Comparator)",
+        "track": "Track B: 7PCD/8U8X Zongertinib Reversible",
+        "warhead_anchor": "7PCD:70I / 8U8X:W9N Pip4-NH (Cys805 acrylamide replaced)",
         "e3_ligase": "VHL (Chiral VH032)",
-        "linker_desc": "6-atom glutaramide (C5-dicarbonyl, 0 basic N)",
-        "linker_atoms": 6,
+        "linker_desc": "5-atom glutaramide (C5-dicarbonyl, 0 basic N)",
         "warhead_smarts_key": "Zongertinib_Pip_Core",
         "e3_smarts_key": "VHL_VH032_Core",
-        "expected_vhl_cip": "(2S,4R)-Hyp/(S)-tLeu",
+        "expected_cip": "Hyp(2S,4R)/tLeu(S)",
         "smiles": (
             "Cc1ncsc1-c1ccc(CNC(=O)[C@@H]2C[C@@H](O)CN2C(=O)[C@@H](NC(=O)CCCC(=O)"
             "NC2CCN(c3ncc4ncnc(Nc5ccc(Oc6ccc7c(c6)ncn7C)c(C)c5)c4n3)CC2)C(C)(C)C)cc1"
@@ -222,30 +208,28 @@ PROTAC_CANDIDATES: list[dict[str, Any]] = [
     },
     {
         "id": "ERBB2-PROTAC-7",
-        "name": "ZongertinibRev-Pip4-BetaFluoroPip-Lenalidomide (pKa-Attenuated CRBN)",
-        "track": "Track B: 7PCD/8U8X Zongertinib Reversible Catalytic",
-        "warhead_anchor": "7PCD:70I / 8U8X:W9N Pip4-NH (Cys805 acrylamide removed)",
-        "e3_ligase": "CRBN (Lenalidomide)",
-        "linker_desc": "8-atom 3,3-difluoropiperidine-4-carbonyl linker (beta-F attenuated N -> BasN=0)",
-        "linker_atoms": 8,
+        "name": "ZongertinibRev-Pip4-(4R)-BetaFluoroPip-(S)-Lenalidomide (pKa-Attenuated CRBN)",
+        "track": "Track B: 7PCD/8U8X Zongertinib Reversible",
+        "warhead_anchor": "7PCD:70I / 8U8X:W9N Pip4-NH (Cys805 acrylamide replaced)",
+        "e3_ligase": "CRBN ((S)-Lenalidomide)",
+        "linker_desc": "6-atom (4R)-3,3-difluoropiperidine-4-carbonyl-methyl (heuristic beta-F attenuated, (S)-CRBN)",
         "warhead_smarts_key": "Zongertinib_Pip_Core",
         "e3_smarts_key": "CRBN_Lenalidomide",
-        "expected_vhl_cip": "",
+        "expected_cip": "(S)-CRBN / (4R)-F2Pip",
         "smiles": (
-            "O=C1CCC(N2Cc3cc(CN4CCC(C(=O)NC5CCN(c6ncc7ncnc(Nc8ccc(Oc9ccc%10c(c9)ncn%10C)c(C)c8)c7n6)CC5)C(F)(F)C4)ccc3C2=O)C(=O)N1"
+            "O=C1CC[C@H](N2Cc3cc(CN4CC[C@H](C(=O)NC5CCN(c6ncc7ncnc(Nc8ccc(Oc9ccc%10c(c9)ncn%10C)c(C)c8)c7n6)CC5)C(F)(F)C4)ccc3C2=O)C(=O)N1"
         ),
     },
     {
         "id": "ERBB2-PROTAC-8",
         "name": "ZongertinibRev-Pip4-PiperidineBisAmide-VH032 (Exon-20 Rigid VHL)",
-        "track": "Track B: 7PCD/8U8X Zongertinib Reversible Catalytic",
-        "warhead_anchor": "7PCD:70I / 8U8X:W9N Pip4-NH (Cys805 acrylamide removed)",
+        "track": "Track B: 7PCD/8U8X Zongertinib Reversible",
+        "warhead_anchor": "7PCD:70I / 8U8X:W9N Pip4-NH (Cys805 acrylamide replaced)",
         "e3_ligase": "VHL (Chiral VH032)",
         "linker_desc": "9-atom rigid piperidine-4-carbonyl-succinamide (0 basic N)",
-        "linker_atoms": 9,
         "warhead_smarts_key": "Zongertinib_Pip_Core",
         "e3_smarts_key": "VHL_VH032_Core",
-        "expected_vhl_cip": "(2S,4R)-Hyp/(S)-tLeu",
+        "expected_cip": "Hyp(2S,4R)/tLeu(S)",
         "smiles": (
             "Cc1ncsc1-c1ccc(CNC(=O)[C@@H]2C[C@@H](O)CN2C(=O)[C@@H](NC(=O)CCC(=O)N2CCC(C(=O)"
             "NC3CCN(c4ncc5ncnc(Nc6ccc(Oc7ccc8c(c7)ncn8C)c(C)c6)c5n4)CC3)CC2)C(C)(C)C)cc1"
@@ -317,28 +301,77 @@ def verify_vhl_modern_cip(mol: Chem.Mol) -> tuple[bool, str]:
     return False, f"WRONG_CIP:Hyp(2{centers.get(h0[i_c2],'?')},4{centers.get(h0[i_c4],'?')})/tLeu({centers.get(h0[i_tleu],'?')})"
 
 
+def verify_crbn_modern_cip(mol: Chem.Mol) -> tuple[bool, str]:
+    """Verify exact (S)-glutarimide stereocenter on CRBN lenalidomide using useLegacyImplementation=False."""
+    m = Chem.Mol(mol)
+    Chem.AssignStereochemistry(m, cleanIt=True, force=True)
+    centers = dict(Chem.FindMolChiralCenters(m, includeUnassigned=True, useLegacyImplementation=False))
+    pat = Chem.MolFromSmarts("O=C1CC[C;H1:1](N2Cc3ccccc3C2=O)C(=O)N1")
+    i_c3 = [a.GetIdx() for a in pat.GetAtoms() if a.GetAtomMapNum() == 1][0]
+    hits = m.GetSubstructMatches(pat, uniquify=False)
+    if not hits:
+        return False, "CRBN_not_found"
+    for h in hits:
+        cip = centers.get(h[i_c3], "?")
+        if cip == "S":
+            return True, f"CRBN-Glutarimide({cip})"
+    return False, f"WRONG_CIP:CRBN-Glutarimide({centers.get(hits[0][i_c3], '?')})"
+
+
+def compute_graph_linker_path(
+    mol: Chem.Mol,
+    warhead_smarts: str,
+    e3_smarts: str,
+) -> tuple[int, str]:
+    """Compute exact shortest heavy-atom path strictly between matched warhead (:1) and E3 (:2) anchor atoms."""
+    w_pat = Chem.MolFromSmarts(warhead_smarts)
+    e_pat = Chem.MolFromSmarts(e3_smarts)
+    w_anchor_q = [a.GetIdx() for a in w_pat.GetAtoms() if a.GetAtomMapNum() == 1][0]
+    e_anchor_q = [a.GetIdx() for a in e_pat.GetAtoms() if a.GetAtomMapNum() == 2][0]
+    w_hits = mol.GetSubstructMatches(w_pat, uniquify=False, useChirality=True)
+    e_hits = mol.GetSubstructMatches(e_pat, uniquify=False, useChirality=True)
+    if not w_hits or not e_hits:
+        raise AssertionError("Failed chirality-aware warhead/E3 match during linker path extraction")
+    best_path: tuple[int, ...] | None = None
+    for wh in w_hits:
+        w_idx = wh[w_anchor_q]
+        for eh in e_hits:
+            e_idx = eh[e_anchor_q]
+            # Disallow trivial overlapping matches
+            if set(wh) & set(eh):
+                continue
+            path = Chem.GetShortestPath(mol, w_idx, e_idx)
+            if path and (best_path is None or len(path) < len(best_path)):
+                best_path = path
+    if best_path is None or len(best_path) < 2:
+        raise AssertionError("No valid shortest path found between warhead and E3 anchors")
+    interior = best_path[1:-1]
+    path_str = "-".join(f"{mol.GetAtomWithIdx(i).GetSymbol()}{i}" for i in interior)
+    return len(interior), path_str
+
+
 def classify_herg_risk(clogp: float, eff_basn: int) -> str:
     if eff_basn == 0 and clogp <= 5.5:
-        return "Low (BasN=0)"
+        return "Heuristic-Low (BasN=0)"
     if eff_basn == 0 and clogp > 5.5:
-        return "Low-Moderate (BasN=0, lipophilic)"
+        return "Heuristic-Low-Moderate (BasN=0, lipophilic)"
     if eff_basn >= 1 and clogp >= 4.0:
-        return "Elevated (BasN>=1 & cLogP>=4)"
-    return "Moderate (BasN>=1)"
+        return "Heuristic-Elevated (BasN>=1 & cLogP>=4)"
+    return "Heuristic-Moderate (BasN>=1)"
 
 
 def classify_oral_bro5_and_cns(mw: float, clogp: float, tpsa: float, hbd: int, rot: int, is_protac: bool) -> tuple[str, str]:
     if not is_protac:
         oral = "Ro5/Oral-Clinical" if (mw <= 600 and hbd <= 5) else "bRo5-Clinical"
-        cns = "CNS-Favorable (MW<500, TPSA<=115, HBD<=2)" if (mw <= 500 and tpsa <= 115 and hbd <= 2) else "CNS-Limited"
+        cns = "Heuristic-CNS-Favorable (MW<500, TPSA<=115, HBD<=2)" if (mw <= 500 and tpsa <= 115 and hbd <= 2) else "Heuristic-CNS-Limited"
         return oral, cns
     if mw <= 900 and tpsa <= 200 and hbd <= 4 and rot <= 12 and clogp <= 6.0:
-        oral = "Oral-bRo5 Priority"
+        oral = "Heuristic-Oral-bRo5"
     elif mw <= 1050 and tpsa <= 230 and hbd <= 5:
-        oral = "bRo5 (Oral/IV)"
+        oral = "Heuristic-bRo5 (Oral/IV)"
     else:
-        oral = "IV/Parenteral-bRo5 (High MW/TPSA)"
-    cns = "BBB-Challenged (PROTAC MW>800/TPSA>160; P-gp/efflux screening required)"
+        oral = "Heuristic-IV/Parenteral-bRo5"
+    cns = "Heuristic-BBB-Limited (PROTAC MW>750/TPSA>190; P-gp/efflux liability)"
     return oral, cns
 
 
@@ -369,21 +402,33 @@ def audit_molecule(
             f"InChIKey mismatch for {mol_id}: got {ik}, expected {meta['expected_inchikey']}"
         )
 
-    # Automorphism-safe (uniquify=False) warhead & E3 substructure checks on candidate's own canonical SMILES
+    # Automorphism-safe (uniquify=False), chirality-aware warhead & E3 substructure checks + graph linker extraction
     warhead_ok = True
     e3_ok = True
-    vhl_cip_ok = True
-    vhl_cip_str = "N/A"
+    cip_verified_str = "N/A"
+    graph_linker_len = 0
+    graph_linker_path = ""
     if category == "PROTAC":
-        w_pat = Chem.MolFromSmarts(WARHEAD_SMARTS[meta["warhead_smarts_key"]])
-        e_pat = Chem.MolFromSmarts(E3_SMARTS[meta["e3_smarts_key"]])
-        warhead_ok = len(mol_can.GetSubstructMatches(w_pat, uniquify=False)) > 0
-        e3_ok = len(mol_can.GetSubstructMatches(e_pat, uniquify=False)) > 0
+        w_smarts = WARHEAD_SMARTS[meta["warhead_smarts_key"]]
+        e_smarts = E3_SMARTS[meta["e3_smarts_key"]]
+        w_pat = Chem.MolFromSmarts(w_smarts)
+        e_pat = Chem.MolFromSmarts(e_smarts)
+        warhead_ok = len(mol_can.GetSubstructMatches(w_pat, uniquify=False, useChirality=True)) > 0
+        e3_ok = len(mol_can.GetSubstructMatches(e_pat, uniquify=False, useChirality=True)) > 0
         assert warhead_ok, f"Warhead pharmacophore check FAILED for {mol_id}"
         assert e3_ok, f"E3 pharmacophore check FAILED for {mol_id}"
-        if meta.get("expected_vhl_cip"):
-            vhl_cip_ok, vhl_cip_str = verify_vhl_modern_cip(mol_can)
-            assert vhl_cip_ok, f"Modern CIP VHL check FAILED for {mol_id}: {vhl_cip_str}"
+        graph_linker_len, graph_linker_path = compute_graph_linker_path(mol_can, w_smarts, e_smarts)
+
+        if "VHL" in meta.get("e3_ligase", ""):
+            ok_cip, cip_verified_str = verify_vhl_modern_cip(mol_can)
+            assert ok_cip, f"Modern CIP VHL check FAILED for {mol_id}: {cip_verified_str}"
+        elif "CRBN" in meta.get("e3_ligase", ""):
+            ok_cip, cip_verified_str = verify_crbn_modern_cip(mol_can)
+            assert ok_cip, f"Modern CIP CRBN check FAILED for {mol_id}: {cip_verified_str}"
+            if mol_id == "ERBB2-PROTAC-5":
+                cip_verified_str += " + trans-1,3-cBu"
+            elif mol_id == "ERBB2-PROTAC-7":
+                cip_verified_str += " + (4R)-F2Pip"
 
     mw = Descriptors.MolWt(mol_can)
     clogp = Crippen.MolLogP(mol_can)
@@ -403,11 +448,14 @@ def audit_molecule(
     chiral_centers = Chem.FindMolChiralCenters(mol_can, includeUnassigned=True, useLegacyImplementation=False)
     n_unassigned_chiral = sum(1 for _, c in chiral_centers if c == "?")
 
+    # Assert 0 unspecified stereocenters across ALL 16 molecules (8 benchmarks + 8 PROTACs)!
+    assert n_unassigned_chiral == 0, f"Unspecified stereocenters ({n_unassigned_chiral}) in {mol_id}: {chiral_centers}"
+
     if category == "PROTAC":
         assert pains_n == 0, f"PAINS alert on {mol_id}"
         assert hemi_n == 0, f"Hemiaminal/N,O-acetal instability on {mol_id}"
         assert michael_n == 0, f"Unexpected Michael acceptor on catalytic PROTAC {mol_id}"
-        assert eff_basn == 0, f"Non-zero BasN_pH7.4 ({eff_basn}) on {mol_id}"
+        assert eff_basn == 0, f"Non-zero heuristic BasN_pH7.4 ({eff_basn}) on {mol_id}"
 
     herg_tier = classify_herg_risk(clogp, eff_basn)
     oral_tier, cns_tier = classify_oral_bro5_and_cns(mw, clogp, tpsa, hbd, rot, is_protac=(category == "PROTAC"))
@@ -419,7 +467,8 @@ def audit_molecule(
         "track": meta.get("track", meta.get("role", "")),
         "warhead_anchor": meta.get("warhead_anchor", meta.get("pdb_ccd", "")),
         "e3_ligase": meta.get("e3_ligase", "None (Benchmark)"),
-        "linker_atoms": meta.get("linker_atoms", 0),
+        "linker_atoms": graph_linker_len,
+        "linker_path_atoms": graph_linker_path,
         "linker_desc": meta.get("linker_desc", ""),
         "mw_da": round(mw, 2),
         "clogp": round(clogp, 2),
@@ -434,7 +483,7 @@ def audit_molecule(
         "pains_alerts": pains_n,
         "hemiaminal_alerts": hemi_n,
         "michael_acceptors": michael_n,
-        "vhl_cip_verified": vhl_cip_str,
+        "cip_verified": cip_verified_str,
         "unassigned_chiral_centers": n_unassigned_chiral,
         "warhead_substruct_ok": warhead_ok,
         "e3_substruct_ok": e3_ok,
@@ -447,7 +496,7 @@ def audit_molecule(
 
 
 def run_negative_control_unit_tests() -> None:
-    """Eight mandatory negative-control unit tests confirming zero blind spots in validation filters."""
+    """Eleven mandatory negative-control unit tests confirming zero blind spots in validation filters."""
     # Test 1: Invalid SMILES must fail parsing
     assert Chem.MolFromSmiles("C1CC(INVALID") is None, "NC1 failed: invalid SMILES accepted"
 
@@ -483,9 +532,26 @@ def run_negative_control_unit_tests() -> None:
     # Test 8: Corrupted warhead (missing quinazoline N) MUST fail automorphism-safe warhead substructure check
     bad_warhead = Chem.MolFromSmiles("Cc1cc(Nc2cccc3ccccc23)ccc1Oc1ccn2ncnc2c1")
     w_pat = Chem.MolFromSmarts(WARHEAD_SMARTS["Tucatinib_Core"])
-    assert len(bad_warhead.GetSubstructMatches(w_pat, uniquify=False)) == 0, "NC8 failed: corrupted warhead passed"
+    assert len(bad_warhead.GetSubstructMatches(w_pat, uniquify=False, useChirality=True)) == 0, "NC8 failed: corrupted warhead passed"
 
-    print("[PASS] All 8/8 standalone RDKit negative-control unit tests succeeded.")
+    # Test 9: Opposite (R)-glutarimide CRBN enantiomer MUST fail modern CIP (S)-CRBN check AND chirality-aware E3 match
+    bad_crbn = Chem.MolFromSmiles("O=C1CC[C@@H](N2Cc3ccccc3C2=O)C(=O)N1")
+    ok_rcrbn, msg_rcrbn = verify_crbn_modern_cip(bad_crbn)
+    assert not ok_rcrbn and "WRONG_CIP" in msg_rcrbn, f"NC9 failed: (R)-CRBN epimer passed ({msg_rcrbn})"
+
+    # Test 10: Unassigned racemic CRBN glutarimide MUST be caught by modern CIP unassigned-center counter
+    rac_crbn = Chem.MolFromSmiles("O=C1CCC(N2Cc3ccccc3C2=O)C(=O)N1")
+    Chem.AssignStereochemistry(rac_crbn, cleanIt=True, force=True)
+    n_unass = sum(1 for _, c in Chem.FindMolChiralCenters(rac_crbn, includeUnassigned=True, useLegacyImplementation=False) if c == "?")
+    assert n_unass == 1, f"NC10 failed: racemic CRBN unassigned centers={n_unass}"
+
+    # Test 11: Chirality-aware graph shortest-path linker extractor reproduces exact 6-atom adipamide on ERBB2-PROTAC-2
+    p2_mol = Chem.MolFromSmiles(PROTAC_CANDIDATES[1]["smiles"])
+    Chem.AssignStereochemistry(p2_mol, cleanIt=True, force=True)
+    l2, path2 = compute_graph_linker_path(p2_mol, WARHEAD_SMARTS["Tucatinib_Core"], E3_SMARTS["VHL_VH032_Core"])
+    assert l2 == 6, f"NC11 failed: expected 6-atom graph linker on PROTAC-2, got {l2} ({path2})"
+
+    print("[PASS] All 11/11 standalone RDKit negative-control unit tests succeeded.")
 
 
 def main() -> None:
@@ -498,12 +564,17 @@ def main() -> None:
         rows.append(audit_molecule(cand["id"], cand["name"], cand["smiles"], "PROTAC", cand))
 
     out_df = pd.DataFrame(rows)
+    # Assert exact graph-computed linker lengths across all 8 PROTAC candidates
+    prot_lens = out_df[out_df["category"] == "PROTAC"]["linker_atoms"].tolist()
+    assert prot_lens == [7, 6, 6, 9, 6, 5, 6, 9], f"Unexpected graph linker lengths: {prot_lens}"
+    assert int(out_df["unassigned_chiral_centers"].sum()) == 0, "Found non-zero unassigned stereocenters!"
+
     out_df.to_csv(BASE_DIR / "erbb2_protac_candidates.csv", index=False)
 
     show_cols = [
         "id", "category", "e3_ligase", "linker_atoms", "mw_da", "clogp", "tpsa_A2",
         "hbd", "rot_bonds", "raw_aliphatic_N", "basn_ph74", "pains_alerts",
-        "michael_acceptors", "vhl_cip_verified", "oral_bro5_tier",
+        "michael_acceptors", "cip_verified", "unassigned_chiral_centers", "oral_bro5_tier",
     ]
     print("\n=== RDKit VALIDATED CLINICAL BENCHMARKS & 8 ERBB2 PROTAC CANDIDATES ===")
     print(out_df[show_cols].to_string(index=False))

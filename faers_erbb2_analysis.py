@@ -2,29 +2,36 @@
 """Indication-Stratified Primary FDA FAERS (2021Q1-2026Q3) HER2 Pharmacovigilance & DDI Audit.
 
 Processes all 23 consecutive official FDA FAERS Quarterly Data Extract (QDE) ASCII archives
-(2021Q1-2026Q3) with strict FDA deletion-list removal and latest-caseversion deduplication,
-constructing four curated strata:
+(2021Q1-2026Q3) with strict FDA deletion-list removal, latest-caseversion deduplication, and
+FDA ROLE_COD = DN ("Drug Not Administered") exclusion prior to exposure assignment, constructing
+four curated strata under versioned Indication Dictionary v2.0:
   - Global (all deduplicated 2021Q1-2026Q3 cases)
-  - Breast_Cancer_Only (malignant breast cancer, competing primary cancers/benign/procedures purged)
-  - NSCLC_Only (malignant NSCLC, competing primary cancers/lavage/SCLC/benign/procedures purged)
-  - Gastric_GEJ_Only (malignant gastric/GEJ/esophageal adenocarcinoma, competing cancers/benign purged)
+  - Breast_Cancer_Only (invasive malignant breast cancer; competing primaries, in-situ/stage-0, benign & procedures purged)
+  - NSCLC_Only (invasive malignant NSCLC; competing primaries, SCLC, mesothelioma, stage-0, benign & procedures purged)
+  - Gastric_GEJ_Only (invasive gastroesophageal adenocarcinoma [GEA: gastric, GEJ, esophageal adenocarcinoma];
+    ESCC, unspecified esophageal carcinoma, competing primaries, stage-0, benign & procedures purged; plus strict
+    Gastric/GEJ-only sensitivity excluding standalone esophageal adenocarcinoma)
 
-Evaluates 10 HER2-targeted agents across 7 class-defining toxicity clusters with Haldane
-a=0 suppression (0/N -> N/A), two-sided Fisher exact p, raw-float BH-FDR q, cluster-level
-logical-OR all-cause report-level mortality (OUTC=DE) and hospitalization (OUTC=HO), yearly
-temporal (Weber/notoriety) and Japan vs. non-Japan sensitivity analyses, strictly mutually
-exclusive (0-overlap) real-world DDIs with explicit start_dt & end_dt THER overlap verification
-(zero fda_dt imputation), and verbatim 2026 NIH DailyMed XML label cross-checks.
+Evaluates 11 HER2-targeted agents (including margetuximab/MARGENZA; excluding PHESGO, non-HER2
+deruxtecan ADCs, and zanidatamab zovodotin/ZW49) across 7 primary toxicity clusters plus a pure
+Diarrhea_PT_Only sensitivity and PPES, with Haldane a=0 suppression (0/N -> N/A), two-sided Fisher
+exact p, raw-float BH-FDR q, report-level death outcome proportion (OUTC=DE) and hospitalization
+(OUTC=HO), yearly temporal (2021-2026Q3), contemporaneous calendar-window (2025-2026Q3 & 2026Q1-Q3),
+and Japan vs. non-Japan sensitivity analyses, strictly disjoint (0-overlap) co-reporting odds ratios
+with calendar-validated explicit start_dt & end_dt THER overlap verification (zero fda_dt imputation),
+INDI_DRUG_SEQ-to-PS drug_seq linkage auditing, and executable version-pinned 2026 DailyMed XML checks.
 
 Outputs:
   - faers_erbb2_disproportionality.csv
   - faers_erbb2_ddi_summary.csv
   - faers_erbb2_cohort_demographics.csv
   - faers_erbb2_temporal_geo_sensitivity.csv
+  - faers_erbb2_label_manifest.csv
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import math
 import re
@@ -33,6 +40,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter, defaultdict
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -43,6 +51,8 @@ BASE_DIR = Path(__file__).resolve().parent
 QDE_DIR = BASE_DIR / ".cache" / "faers" / "qde"
 LABEL_DIR = BASE_DIR / ".cache" / "faers" / "labels"
 
+INDICATION_DICT_VERSION = "2.0"
+
 QUARTERS = [
     f"{yr}q{q}"
     for yr in range(2021, 2027)
@@ -50,7 +60,7 @@ QUARTERS = [
     if not (yr == 2026 and q == 4)
 ]
 
-# ---------- Strict Drug Normalization (NEVER conflate distinct ADCs or PHESGO) ----------
+# ---------- Strict Drug Normalization (11 Non-Overlapping HER2 Modalities; NEVER conflate ADCs/PHESGO) ----------
 DRUG_ORDER = [
     "trastuzumab_deruxtecan",
     "ado_trastuzumab_emtansine",
@@ -60,6 +70,7 @@ DRUG_ORDER = [
     "neratinib",
     "lapatinib",
     "zanidatamab",
+    "margetuximab",
     "trastuzumab",
     "pertuzumab",
 ]
@@ -73,6 +84,7 @@ DRUG_LABELS = {
     "neratinib": "Neratinib (NERLYNX)",
     "lapatinib": "Lapatinib (TYKERB)",
     "zanidatamab": "Zanidatamab (ZIIHERA)",
+    "margetuximab": "Margetuximab (MARGENZA)",
     "trastuzumab": "Trastuzumab (HERCEPTIN/biosimilars)",
     "pertuzumab": "Pertuzumab (PERJETA)",
 }
@@ -144,21 +156,27 @@ def classify_her2_drug(drugname: str, prod_ai: str) -> str | None:
     if "LAPATINIB" in n_all or "TYKERB" in n_all or "TYVERB" in n_all:
         return "lapatinib"
 
-    # 8. Zanidatamab (ZIIHERA)
-    if "ZANIDATAMAB" in n_all or "ZIIHERA" in n_all or "ZW25" in n_all:
+    # 8. Zanidatamab (ZIIHERA; strictly exclude ADC zanidatamab zovodotin / ZW49)
+    if "ZOVODOTIN" in n_all or "ZW49" in n_all or "ZW 49" in n_all:
+        return None
+    if "ZANIDATAMAB" in n_all or "ZIIHERA" in n_all or "ZW25" in n_all or "ZW 25" in n_all:
         return "zanidatamab"
+
+    # 9. Margetuximab (MARGENZA / MGAH22)
+    if "MARGETUXIMAB" in n_all or "MARGENZA" in n_all or "MGAH22" in n_all:
+        return "margetuximab"
 
     # Reject fixed-dose PHESGO (pertuzumab + trastuzumab + hyaluronidase) from single-agent arms
     if "PHESGO" in n_all or ("PERTUZUMAB" in n_all and "TRASTUZUMAB" in n_all):
         return None
 
-    # 9. Single-agent Trastuzumab (HERCEPTIN + biosimilars + Hylecta, excluding conjugates/PHESGO)
+    # 10. Single-agent Trastuzumab (HERCEPTIN + biosimilars + Hylecta, excluding conjugates/PHESGO)
     if ("TRASTUZUMAB" in n_all or any(b in n_all for b in TRASTUZUMAB_BRANDS)) and not any(
         ex in n_all for ex in OTHER_HER2_CONJUGATE
     ):
         return "trastuzumab"
 
-    # 10. Single-agent Pertuzumab (PERJETA, excluding PHESGO)
+    # 11. Single-agent Pertuzumab (PERJETA, excluding PHESGO)
     if ("PERTUZUMAB" in n_all or "PERJETA" in n_all) and "TRASTUZUMAB" not in n_all:
         return "pertuzumab"
 
@@ -229,11 +247,17 @@ TOX_CLUSTERS: dict[str, set[str]] = {
         "DILATED CARDIOMYOPATHY",
         "CONGESTIVE CARDIOMYOPATHY",
     },
-    "Severe_Diarrhea_GI": {
+    # Broad ungraded diarrhea/colitis/dehydration composite (explicitly labeled as ungraded PTs)
+    "Diarrhea_GI_Composite": {
         "DIARRHOEA",
         "DIARRHOEA HAEMORRHAGIC",
         "COLITIS",
         "DEHYDRATION",
+    },
+    # Narrow diarrhea-PT-only sensitivity endpoint (excludes isolated colitis/dehydration without diarrhea)
+    "Diarrhea_PT_Only": {
+        "DIARRHOEA",
+        "DIARRHOEA HAEMORRHAGIC",
     },
     "Hepatotoxicity_DILI": {
         "DRUG-INDUCED LIVER INJURY",
@@ -282,93 +306,130 @@ TOX_CLUSTERS: dict[str, set[str]] = {
     },
 }
 
-# ---------- Curated Indication Inclusion & Competing-Cancer Exclusion Rules ----------
+# ---------- Curated Indication Inclusion & Competing-Cancer Exclusion Dictionary (v2.0) ----------
+# True secondary-site metastasis PTs (allowed co-indications; NEVER skip "METASTATIC [named primary]")
+SECONDARY_MET_RE = re.compile(
+    r"^(?:METASTAS(?:IS|ES)\s+TO\b|METASTATIC\s+NEOPLASM$|METASTATIC\s+PAIN$|METASTATIC\s+MALIGNANT|"
+    r"(?:BONE|BRAIN|LIVER|LUNG|CNS|CENTRAL NERVOUS SYSTEM|LYMPH NODE|PLEURAL|PERITONEAL|MENINGEAL|"
+    r"LEPTOMENINGEAL|CUTANEOUS|SKIN|ADRENAL|SPINAL|HEPATIC|PULMONARY|VISCERAL|DISTANT)\s+METASTAS)",
+    re.I,
+)
+
+# Benign lesions, in-situ / Stage 0 non-invasive lesions, and surgical/diagnostic procedure co-indications
 BENIGN_OR_PROC_RE = re.compile(
-    r"BENIGN|PROPHYLAX|SCREENING|BIOPSY|LAVAGE|TRANSPLANT|IMPLANT|RECONSTRUCTION|FIBROADENOMA|"
-    r"MASTITIS|CYST\b|ULCER|REFLUX|GASTRITIS|HELICOBACTER|POLYP|ENDOSCOPY|TEST\b|ASSAY|DIAGNOSTIC|"
-    r"CONTRACEPTION|HYPERTROPHY|INFLAMMATION|HYPERPLASIA|DYSPLASIA|CARCINOMA IN SITU|"
-    r"GASTROINTESTINAL STROMAL|GIST\b|MESOTHELIOMA|(?<!NON-)(?<!NON )\bSMALL CELL LUNG",
+    r"BENIGN|PROPHYLAX|PROPHYLACTIC|SCREENING|BIOPSY|LAVAGE|TRANSPLANT|IMPLANT|RECONSTRUCTION|"
+    r"FIBROADENOMA|MASTITIS|CYST\b|ULCER|REFLUX|GASTRITIS|HELICOBACTER|POLYP|ENDOSCOPY|TEST\b|ASSAY|"
+    r"DIAGNOSTIC|CONTRACEPTION|HYPERTROPHY|INFLAMMATION|HYPERPLASIA|DYSPLASIA|"
+    r"IN SITU|\bSTAGE 0\b|ADENOMA\b|PAPILLOMA\b|LIPOMA\b|FIBROMA\b|MYOMA\b|MENINGIOMA|SCHWANNOMA|"
+    r"HAEMANGIOMA|HEMANGIOMA|"
+    r"THYROIDECTOMY|GASTRECTOMY|COLECTOMY|NEPHRECTOMY|HYSTERECTOMY|PROSTATECTOMY|OOPHORECTOMY|"
+    r"SPLENECTOMY|PANCREATECTOMY|HEPATECTOMY|CYSTECTOMY|LOBECTOMY|PNEUMONECTOMY|OESOPHAGECTOMY|"
+    r"ESOPHAGECTOMY|MASTECTOMY|LUMPECTOMY|SURGERY\b|PROCEDURE\b|EXCISION\b|RESECTION\b|"
+    r"GASTROINTESTINAL STROMAL|GIST\b|MESOTHELIOMA|(?<!NON-)(?<!NON )\bSMALL CELL",
     re.I,
 )
 
 BREAST_INCL_RE = re.compile(
     r"BREAST CANCER|BREAST CARCINOMA|BREAST NEOPLASM MALIGNANT|DUCTAL ADENOCARCINOMA OF BREAST|"
-    r"INVASIVE DUCTAL BREAST|INVASIVE LOBULAR BREAST|INFLAMMATORY CARCINOMA OF THE BREAST|"
+    r"INVASIVE DUCTAL BREAST|INVASIVE LOBULAR BREAST|INFLAMMATORY CARCINOMA OF (?:THE )?BREAST|"
     r"TRIPLE NEGATIVE BREAST|HER2 POSITIVE BREAST|HORMONE RECEPTOR[- ]POSITIVE BREAST|"
-    r"BREAST ADENOCARCINOMA|PAGET'S DISEASE OF NIPPLE",
+    r"BREAST ADENOCARCINOMA|PAGET'S DISEASE OF NIPPLE|MALIGNANT NIPPLE NEOPLASM",
     re.I,
 )
 
 NSCLC_INCL_RE = re.compile(
     r"NON-SMALL CELL LUNG|NON SMALL CELL LUNG|LUNG ADENOCARCINOMA|SQUAMOUS CELL CARCINOMA OF LUNG|"
-    r"LUNG SQUAMOUS CELL CARCINOMA|LARGE CELL LUNG CARCINOMA|BRONCHIOALVEOLAR CARCINOMA|"
-    r"ADENOSQUAMOUS LUNG CARCINOMA|NSCLC",
+    r"LUNG SQUAMOUS CELL CARCINOMA|LARGE CELL LUNG CARCINOMA|LARGE CELL LUNG CANCER|"
+    r"BRONCHIOALVEOLAR CARCINOMA|ADENOSQUAMOUS.*LUNG|\bNSCLC\b",
     re.I,
 )
 
-GASTRIC_INCL_RE = re.compile(
+# Gastroesophageal Adenocarcinoma (GEA: gastric, GEJ, and esophageal adenocarcinoma matching FDA ZIIHERA §1.1;
+# strictly excludes ESCC and unspecified esophageal carcinoma)
+GASTRIC_STRICT_RE = re.compile(
     r"GASTRIC CANCER|GASTRIC ADENOCARCINOMA|STOMACH CANCER|GASTROOESOPHAGEAL CANCER|"
     r"GASTROESOPHAGEAL CANCER|GASTROOESOPHAGEAL JUNCTION|GASTROESOPHAGEAL JUNCTION|"
-    r"OESOPHAGEAL ADENOCARCINOMA|ESOPHAGEAL ADENOCARCINOMA|ADENOCARCINOMA GASTRIC|"
-    r"GASTRIC CARCINOMA|SIGNET RING CELL CARCINOMA OF STOMACH",
+    r"ADENOCARCINOMA GASTRIC|GASTRIC CARCINOMA|SIGNET RING CELL CARCINOMA OF STOMACH",
+    re.I,
+)
+ESOPH_ADENO_RE = re.compile(r"OESOPHAGEAL ADENOCARCINOMA|ESOPHAGEAL ADENOCARCINOMA", re.I)
+GASTRIC_INCL_RE = re.compile(
+    GASTRIC_STRICT_RE.pattern + "|" + ESOPH_ADENO_RE.pattern,
     re.I,
 )
 
-# Explicit competing primary malignancies (excluding true metastasis PTs like METASTASES TO LUNG/BRAIN/LIVER/BONE)
+# Comprehensive competing primary malignancies (including named metastatic primaries, ESCC, unspecified esophageal/lung/GI)
 COMPETING_CANCER_MAP = {
     "BREAST": BREAST_INCL_RE,
     "NSCLC": NSCLC_INCL_RE,
     "GASTRIC": GASTRIC_INCL_RE,
     "OTHER_PRIMARY": re.compile(
-        r"COLON CANCER|COLORECTAL CANCER|RECTAL CANCER|ADENOCARCINOMA OF COLON|COLONIC CARCINOMA|"
-        r"RENAL CANCER|RENAL CELL CARCINOMA|KIDNEY CANCER|PROSTATE CANCER|PROSTATIC CARCINOMA|"
-        r"BLADDER CANCER|UROTHELIAL CARCINOMA|OVARIAN CANCER|ENDOMETRIAL CANCER|UTERINE CANCER|"
-        r"CERVICAL CARCINOMA|PANCREATIC CARCINOMA|PANCREATIC CANCER|HEPATOCELLULAR CARCINOMA|"
-        r"CHOLANGIOCARCINOMA|BILIARY TRACT CANCER|GALLBLADDER CANCER|MALIGNANT MELANOMA|MELANOMA|"
-        r"LEUKAEMIA|LEUKEMIA|LYMPHOMA|MYELOMA|MYELODYSPLASTIC|MYELOFIBROSIS|GLIOBLASTOMA|"
-        r"GLIOMA|ASTROCYTOMA|SARCOMA|THYROID CANCER|HEAD AND NECK|SQUAMOUS CELL CARCINOMA OF HEAD|"
-        r"ORAL CAVITY|OROPHARYNGEAL|NASOPHARYNGEAL|LARYNGEAL|(?<!NON-)(?<!NON )\bSMALL CELL LUNG|MESOTHELIOMA|"
-        r"GASTROINTESTINAL STROMAL|NEUROENDOCRINE TUMOUR|MERKEL CELL|BASAL CELL CARCINOMA|"
-        r"TESTICULAR CANCER|ANAL CANCER|VULVAL CANCER|PENILE CANCER|LUNG NEOPLASM MALIGNANT|"
-        r"NEOPLASM MALIGNANT\b",
+        r"CERVIX|CERVICAL|RECTAL|RECTOSIGMOID|COLON|COLORECTAL|COLONIC|\bANAL\b|PANCREA|"
+        r"ENDOMETRI|UTERINE|UTERUS|OVARI|PROSTAT|RENAL|KIDNEY|BLADDER|UROTHELIAL|TRANSITIONAL CELL|"
+        r"THYROID|HEPATOCELLULAR|HEPATIC CANCER|LIVER CANCER|CHOLANGIO|BILE DUCT|BILIARY|GALLBLADDER|"
+        r"MELANOMA|SKIN CANCER|BASAL CELL|MERKEL|SQUAMOUS CELL CARCINOMA OF SKIN|"
+        r"LEUKAEMIA|LEUKEMIA|LYMPHOMA|MYELOMA|MYELODYSPLASTIC|MYELOFIBROSIS|THROMBOCYTHAEMIA|"
+        r"POLYCYTHAEMIA|PLASMACYTOMA|HISTIOCYTOSIS|LYMPHOID NEOPLASM|"
+        r"GLIOBLASTOMA|GLIOMA|ASTROCYTOMA|MEDULLOBLASTOMA|NEUROBLASTOMA|BRAIN CANCER|BRAIN NEOPLASM|"
+        r"SARCOMA|PHYLLODES|GIST\b|GASTROINTESTINAL STROMAL|HEAD AND NECK|ORAL CAVITY|OROPHARYNG|"
+        r"NASOPHARYNG|HYPOPHARYNG|LARYNG|TONSIL|SALIVARY|THROAT|(?<!NON-)(?<!NON )\bSMALL CELL|"
+        r"MESOTHELIOMA|NEUROENDOCRINE|CARCINOID|TESTIC|TESTIS|SCROTAL|PENILE|VULVAL|VAGINAL|"
+        r"ADRENAL|PHEOCHROMOCYTOMA|CHORIOCARCINOMA|GERM CELL|YOLK SAC|SEMINOMA|TERATOMA|THYMOMA|"
+        r"NUT MIDLINE|BONE CANCER|BONE NEOPLASM|SMALL INTESTINE|DUODENAL|APPENDIX|APPENDICEAL|"
+        r"RETROPERITONEAL|PERITONEAL NEOPLASM|PERITONEAL CARCINOMA|GLOMUS TUMOUR|"
+        r"INFLAMMATORY MYOFIBROBLASTIC|OESOPHAGEAL SQUAMOUS|ESOPHAGEAL SQUAMOUS|"
+        r"OESOPHAGEAL CARCINOMA|ESOPHAGEAL CARCINOMA|OESOPHAGEAL CANCER|ESOPHAGEAL CANCER|"
+        r"LUNG CANCER|LUNG CARCINOMA|LUNG NEOPLASM|BRONCHIAL CARCINOMA|"
+        r"GASTROINTESTINAL CARCINOMA|GASTROINTESTINAL CANCER|GASTROINTESTINAL ADENOCARCINOMA|"
+        r"SQUAMOUS CELL CARCINOMA|NEOPLASM MALIGNANT\b",
         re.I,
     ),
 }
 
 
+@lru_cache(maxsize=None)
+def _classify_single_pt(up: str) -> tuple[bool, bool, bool, bool, bool, bool]:
+    """Classify a single normalized uppercase MedDRA INDI PT -> (breast, nsclc, gastric, gastric_strict, benign_proc, other_primary)."""
+    if not up or up in ("PRODUCT USED FOR UNKNOWN INDICATION", "UNKNOWN", "DRUG USE FOR UNKNOWN INDICATION"):
+        return (False, False, False, False, False, False)
+    if SECONDARY_MET_RE.search(up):
+        return (False, False, False, False, False, False)
+    if BENIGN_OR_PROC_RE.search(up):
+        return (False, False, False, False, True, False)
+    b = bool(BREAST_INCL_RE.search(up))
+    n = bool(NSCLC_INCL_RE.search(up))
+    g = bool(GASTRIC_INCL_RE.search(up))
+    gs = bool(GASTRIC_STRICT_RE.search(up)) if g else False
+    other = (not (b or n or g)) and bool(COMPETING_CANCER_MAP["OTHER_PRIMARY"].search(up))
+    return (b, n, g, gs, False, other)
+
+
 def classify_indication_stratum(indi_pts: set[str]) -> tuple[set[str], set[str]]:
-    """Return (accepted_strata, exclusion_reasons) for a deduplicated FAERS case."""
+    """Return (accepted_strata, exclusion_reasons) for a deduplicated FAERS case (Dictionary v2.0)."""
     if not indi_pts:
         return set(), set()
 
     has_breast = False
     has_nsclc = False
     has_gastric = False
-    competing_tags: set[str] = set()
+    has_gastric_strict = False
+    has_other_primary = False
     benign_proc_hit = False
 
     for pt in indi_pts:
-        up = pt.upper().strip()
-        if not up or up in ("PRODUCT USED FOR UNKNOWN INDICATION", "UNKNOWN", "DRUG USE FOR UNKNOWN INDICATION"):
-            continue
-        # Metastasis site PTs (e.g., METASTASES TO LUNG / BRAIN / BONE / LIVER) are NOT competing primaries
-        if up.startswith("METASTAS") or "METASTASIS" in up and "CANCER" not in up and "CARCINOMA" not in up:
-            continue
-        if BENIGN_OR_PROC_RE.search(up):
+        b, n, g, gs, bp, oth = _classify_single_pt(pt.upper().strip())
+        if bp:
             benign_proc_hit = True
-            continue
-        matched_target = False
-        if BREAST_INCL_RE.search(up):
+        if b:
             has_breast = True
-            matched_target = True
-        if NSCLC_INCL_RE.search(up):
+        if n:
             has_nsclc = True
-            matched_target = True
-        if GASTRIC_INCL_RE.search(up):
+        if g:
             has_gastric = True
-            matched_target = True
-        if not matched_target and COMPETING_CANCER_MAP["OTHER_PRIMARY"].search(up):
-            competing_tags.add(up)
+        if gs:
+            has_gastric_strict = True
+        if oth:
+            has_other_primary = True
 
     strata: set[str] = set()
     reasons: set[str] = set()
@@ -377,14 +438,13 @@ def classify_indication_stratum(indi_pts: set[str]) -> tuple[set[str], set[str]]
     if n_targets > 1:
         reasons.add("multi_her2_primary_overlap")
         return strata, reasons
-    if competing_tags:
+    if has_other_primary:
         reasons.add("competing_primary_cancer")
         return strata, reasons
     if benign_proc_hit and n_targets == 0:
         reasons.add("benign_or_procedure_only")
         return strata, reasons
     if benign_proc_hit and n_targets == 1:
-        # Strict purge if a benign neoplasm or lavage/procedure co-indication is present alongside malignancy
         reasons.add("benign_or_procedure_coindication")
         return strata, reasons
 
@@ -394,6 +454,8 @@ def classify_indication_stratum(indi_pts: set[str]) -> tuple[set[str], set[str]]
         strata.add("NSCLC_Only")
     elif has_gastric:
         strata.add("Gastric_GEJ_Only")
+        if has_gastric_strict:
+            strata.add("Gastric_GEJ_Strict")
     return strata, reasons
 
 
@@ -444,13 +506,207 @@ def openfda_label_ping(brand_name: str) -> int:
 
 
 def parse_exact_yyyymmdd(s: str) -> int | None:
-    """Strictly parse full 8-digit YYYYMMDD dates ONLY (zero fda_dt or partial-date imputation)."""
+    """Strictly parse calendar-valid 8-digit YYYYMMDD dates ONLY (zero fda_dt or impossible-date acceptance)."""
     st = (s or "").strip()
     if len(st) == 8 and st.isdigit():
-        val = int(st)
-        if 19900101 <= val <= 20270101:
-            return val
+        yr, mo, dy = int(st[:4]), int(st[4:6]), int(st[6:8])
+        if 1990 <= yr <= 2027:
+            try:
+                dt.date(yr, mo, dy)
+                return int(st)
+            except ValueError:
+                return None
     return None
+
+
+# Version-pinned 2026 DailyMed SPL XML manifest with executable assertions
+PINNED_DAILYMED_LABELS: list[dict[str, str]] = [
+    {
+        "brand": "ENHERTU",
+        "generic": "fam-trastuzumab deruxtecan-nxki",
+        "filename": "enhertu_7e67e73e-ddf4-4e4d-8b50-09d7514910b6.xml",
+        "expected_set_id": "7e67e73e-ddf4-4e4d-8b50-09d7514910b6",
+        "expected_version": "28",
+        "expected_effective_time": "20260515",
+        "dailymed_pub_date": "2026-05-28",
+        "required_phrase": "interstitial lung disease",
+        "key_sections": "Boxed Warning; §1.1–1.2 (Breast05/09/11); §5.1 ILD",
+    },
+    {
+        "brand": "KADCYLA",
+        "generic": "ado-trastuzumab emtansine",
+        "filename": "kadcyla_23f3c1f4-0fc8-4804-a9e3-04cf25dd302e.xml",
+        "expected_set_id": "23f3c1f4-0fc8-4804-a9e3-04cf25dd302e",
+        "expected_version": "35",
+        "expected_effective_time": "20260401",
+        "dailymed_pub_date": "2026-04-03",
+        "required_phrase": "thrombocytopenia",
+        "key_sections": "Boxed Warning (Hepatotoxicity/LVD); §§5.6–5.7 Hemorrhage/Thrombocytopenia",
+    },
+    {
+        "brand": "TUKYSA",
+        "generic": "tucatinib",
+        "filename": "tukysa_f27eb1b9-b7fc-424e-988f-84dd7bb195a3.xml",
+        "expected_set_id": "f27eb1b9-b7fc-424e-988f-84dd7bb195a3",
+        "expected_version": "10",
+        "expected_effective_time": "20261014",
+        "dailymed_pub_date": "2026-10-19",
+        "required_phrase": "hepatotoxicity",
+        "key_sections": "Boxed Warning (Severe/Fatal Hepatotoxicity Oct 2026); §1.1 HER2CLIMB-05; §7.1 CYP2C8/CYP3A4",
+    },
+    {
+        "brand": "NERLYNX",
+        "generic": "neratinib",
+        "filename": "nerlynx_d1e41dcf-e82a-47c2-a0ad-6c6eef621834.xml",
+        "expected_set_id": "d1e41dcf-e82a-47c2-a0ad-6c6eef621834",
+        "expected_version": "19",
+        "expected_effective_time": "20260702",
+        "dailymed_pub_date": "2026-07-06",
+        "required_phrase": "95%",
+        "key_sections": "§5.1 Diarrhea (95% ExteNET without mandatory prophylaxis)",
+    },
+    {
+        "brand": "TYKERB",
+        "generic": "lapatinib",
+        "filename": "tykerb_eee37f88-ec6a-4c30-b8aa-e2c71f93088c.xml",
+        "expected_set_id": "eee37f88-ec6a-4c30-b8aa-e2c71f93088c",
+        "expected_version": "14",
+        "expected_effective_time": "20260127",
+        "dailymed_pub_date": "2026-01-28",
+        "required_phrase": "hepatotoxicity",
+        "key_sections": "Boxed Warning (Hepatotoxicity); §5.2 Diarrhea; §5.3 LVEF",
+    },
+    {
+        "brand": "ZIIHERA",
+        "generic": "zanidatamab-hrii",
+        "filename": "ziihera_2_ae5d9425-fae5-4541-a158-150998343348.xml",
+        "expected_set_id": "ae5d9425-fae5-4541-a158-150998343348",
+        "expected_version": "3",
+        "expected_effective_time": "20260824",
+        "dailymed_pub_date": "2026-08-27",
+        "required_phrase": "fluoropyrimidine",
+        "key_sections": "Boxed Warning (Diarrhea in fluoropyrimidine/platinum combo ± tislelizumab; Embryo-Fetal); §1.1 1L GEA regular approval; §1.2 BTC accelerated approval; §§5.3–5.4 LVD/IRR",
+    },
+    {
+        "brand": "HERNEXEOS",
+        "generic": "zongertinib",
+        "filename": "hernexeos_d3fabf12-354e-4e5c-b5de-20fdb579b783.xml",
+        "expected_set_id": "d3fabf12-354e-4e5c-b5de-20fdb579b783",
+        "expected_version": "7",
+        "expected_effective_time": "20260813",
+        "dailymed_pub_date": "2026-08-17",
+        "required_phrase": "hepatotoxicity",
+        "key_sections": "§1 NSCLC HER2 TKD accelerated approval; §5.1 Hepatotoxicity; §5.2 LVD; §5.3 ILD",
+    },
+    {
+        "brand": "HYRNUO",
+        "generic": "sevabertinib",
+        "filename": "hyrnuo_d7a11334-6e7a-445b-9a16-bdcd9acbe61f.xml",
+        "expected_set_id": "d7a11334-6e7a-445b-9a16-bdcd9acbe61f",
+        "expected_version": "10",
+        "expected_effective_time": "20260917",
+        "dailymed_pub_date": "2026-09-23",
+        "required_phrase": "89%",
+        "key_sections": "§1 NSCLC HER2 TKD accelerated approval; §5.1 Diarrhea (89% pooled incidence)",
+    },
+    {
+        "brand": "HERCEPTIN (IV)",
+        "generic": "trastuzumab (intravenous)",
+        "filename": "herceptin_iv_492dbdb2-077e-4064-bff3-372d6af0a7a2.xml",
+        "expected_set_id": "492dbdb2-077e-4064-bff3-372d6af0a7a2",
+        "expected_version": "27",
+        "expected_effective_time": "20260529",
+        "dailymed_pub_date": "2026-06-03",
+        "required_phrase": "cardiomyopathy",
+        "key_sections": "Boxed Warning (Cardiomyopathy, Infusion Reactions, Pulmonary Toxicity)",
+    },
+    {
+        "brand": "PERJETA",
+        "generic": "pertuzumab",
+        "filename": "perjeta_17f85d17-ab71-4f5b-9fe3-0b8c822f69ff.xml",
+        "expected_set_id": "17f85d17-ab71-4f5b-9fe3-0b8c822f69ff",
+        "expected_version": "27",
+        "expected_effective_time": "20260430",
+        "dailymed_pub_date": "2026-05-04",
+        "required_phrase": "left ventricular",
+        "key_sections": "Boxed Warning (LVD/Embryo-Fetal); §5.1 Left Ventricular Dysfunction",
+    },
+]
+
+
+def verify_dailymed_xml_manifest() -> pd.DataFrame:
+    """Parse all 10 cached 2026 DailyMed SPL XMLs offline, verify setId/versionNumber/effectiveTime/phrases."""
+    ns = {"hl7": "urn:hl7-org:v3"}
+    rows = []
+    for spec in PINNED_DAILYMED_LABELS:
+        fp = LABEL_DIR / spec["filename"]
+        if not fp.exists():
+            raise RuntimeError(f"Missing cached DailyMed XML: {fp.name}")
+        root = ET.parse(fp).getroot()
+        set_el = root.find("hl7:setId", ns)
+        ver_el = root.find("hl7:versionNumber", ns)
+        eff_el = root.find("hl7:effectiveTime", ns)
+        set_id = set_el.attrib.get("root", "") if set_el is not None else ""
+        ver_num = ver_el.attrib.get("value", "") if ver_el is not None else ""
+        eff_time = eff_el.attrib.get("value", "") if eff_el is not None else ""
+        assert set_id == spec["expected_set_id"], f"{spec['brand']} setId mismatch: {set_id}"
+        assert ver_num == spec["expected_version"], f"{spec['brand']} versionNumber mismatch: {ver_num} != {spec['expected_version']}"
+        assert eff_time == spec["expected_effective_time"], f"{spec['brand']} effectiveTime mismatch: {eff_time}"
+        full_text = " ".join("".join(root.itertext()).lower().split())
+        phrase_ok = spec["required_phrase"].lower() in full_text
+        assert phrase_ok, f"{spec['brand']} missing required safety phrase '{spec['required_phrase']}'"
+        rows.append(
+            {
+                "brand": spec["brand"],
+                "generic": spec["generic"],
+                "xml_filename": spec["filename"],
+                "set_id": set_id,
+                "version_number": int(ver_num),
+                "xml_effective_time": eff_time,
+                "dailymed_pub_date": spec["dailymed_pub_date"],
+                "required_phrase_verified": phrase_ok,
+                "key_sections": spec["key_sections"],
+            }
+        )
+    df = pd.DataFrame(rows)
+    df.to_csv(BASE_DIR / "faers_erbb2_label_manifest.csv", index=False)
+    print(f"[PASS] Verified all {len(df)}/10 version-pinned 2026 DailyMed SPL XML labels offline.")
+    return df
+
+
+def run_faers_unit_tests() -> None:
+    """Verify 11-agent normalization, exclusions, calendar date validation, and indication dictionary v2.0."""
+    # 1. Drug alias and false-positive rejection checks
+    assert classify_her2_drug("ENHERTU", "") == "trastuzumab_deruxtecan"
+    assert classify_her2_drug("KADCYLA", "") == "ado_trastuzumab_emtansine"
+    assert classify_her2_drug("TUKYSA", "") == "tucatinib"
+    assert classify_her2_drug("HERNEXEOS", "") == "zongertinib"
+    assert classify_her2_drug("HYRNUO", "") == "sevabertinib"
+    assert classify_her2_drug("NERLYNX", "") == "neratinib"
+    assert classify_her2_drug("TYKERB", "") == "lapatinib"
+    assert classify_her2_drug("ZIIHERA", "") == "zanidatamab"
+    assert classify_her2_drug("MARGENZA", "") == "margetuximab"
+    assert classify_her2_drug("HERCEPTIN", "") == "trastuzumab"
+    assert classify_her2_drug("PERJETA", "") == "pertuzumab"
+    assert classify_her2_drug("PHESGO", "PERTUZUMAB\\TRASTUZUMAB") is None
+    assert classify_her2_drug("DATROWAY", "DATOPOTAMAB DERUXTECAN") is None
+    assert classify_her2_drug("ZANIDATAMAB ZOVODOTIN", "ZW49") is None
+
+    # 2. Strict calendar date validation
+    assert parse_exact_yyyymmdd("20250231") is None
+    assert parse_exact_yyyymmdd("20250228") == 20250228
+    assert parse_exact_yyyymmdd("202502") is None
+
+    # 3. Indication Dictionary v2.0 contamination checks
+    assert classify_indication_stratum({"BREAST CANCER FEMALE", "CERVIX CARCINOMA"})[0] == set()
+    assert classify_indication_stratum({"BREAST CANCER", "THYROIDECTOMY"})[0] == set()
+    assert classify_indication_stratum({"BREAST CANCER IN SITU"})[0] == set()
+    assert classify_indication_stratum({"LUNG ADENOCARCINOMA", "RECTAL ADENOCARCINOMA"})[0] == set()
+    assert classify_indication_stratum({"GASTRIC CANCER", "OESOPHAGEAL SQUAMOUS CELL CARCINOMA"})[0] == set()
+    assert classify_indication_stratum({"BREAST CANCER", "METASTATIC COLORECTAL CANCER"})[0] == set()
+    assert "Breast_Cancer_Only" in classify_indication_stratum({"BREAST CANCER", "METASTASES TO BONE"})[0]
+    assert "Gastric_GEJ_Only" in classify_indication_stratum({"METASTATIC GASTRIC CANCER"})[0]
+    print(f"[PASS] FAERS unit tests passed (11 HER2 modalities, calendar dates, Indication Dict v{INDICATION_DICT_VERSION}).")
 
 
 def find_zip_member(zf: zipfile.ZipFile, prefix: str) -> str | None:
@@ -462,6 +718,9 @@ def find_zip_member(zf: zipfile.ZipFile, prefix: str) -> str | None:
 
 
 def main() -> None:
+    run_faers_unit_tests()
+    verify_dailymed_xml_manifest()
+
     zips = [QDE_DIR / f"faers_ascii_{q}.zip" for q in QUARTERS]
     missing = [z.name for z in zips if not z.exists()]
     if missing:
@@ -557,9 +816,11 @@ def main() -> None:
     pid_ps_her2: dict[str, set[str]] = defaultdict(set)
     pid_ss_her2: dict[str, set[str]] = defaultdict(set)
     pid_concom: dict[str, set[str]] = defaultdict(set)
-    # Track drug_seq for HER2 and concomitant classes on HER2-bearing cases for strict THER overlap audit
+    # Track drug_seq for HER2 (PS specifically & PS+SS) and concomitant classes
+    her2_ps_drug_seqs: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     her2_drug_seqs: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     concom_drug_seqs: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    dn_rows_excluded = 0
 
     pid_indi: dict[str, set[str]] = defaultdict(set)
     pid_tox: dict[str, set[str]] = defaultdict(set)
@@ -590,6 +851,10 @@ def main() -> None:
                     if pid not in valid_pids:
                         continue
                     rc = parts[i_rc].strip().upper()
+                    # Strictly exclude FDA ROLE_COD = DN ("Drug Not Administered") prior to all exposure assignments
+                    if rc == "DN":
+                        dn_rows_excluded += 1
+                        continue
                     dn = parts[i_dn].strip()
                     ai = parts[i_ai].strip() if i_ai >= 0 and i_ai < len(parts) else ""
                     dseq = parts[i_dseq].strip()
@@ -598,6 +863,7 @@ def main() -> None:
                     if h_drug is not None:
                         if rc == "PS":
                             pid_ps_her2[pid].add(h_drug)
+                            her2_ps_drug_seqs[pid][h_drug].add(dseq)
                             her2_drug_seqs[pid][h_drug].add(dseq)
                         elif rc == "SS":
                             pid_ss_her2[pid].add(h_drug)
@@ -662,39 +928,59 @@ def main() -> None:
                         if oc in ("DE", "HO", "LT"):
                             pid_outc[pid].add(oc)
 
-    # Pass 3: Strictly parse THER intervals (explicit start_dt AND explicit end_dt ONLY!) for HER2 cases
+    # Pass 3: Strictly parse THER intervals (explicit start_dt & end_dt) AND INDI_DRUG_SEQ linkage for HER2 cases
     her2_any_pids = set(pid_ps_her2.keys()) | set(pid_ss_her2.keys())
-    # (pid, drug_seq) -> list of (start_yyyymmdd, end_yyyymmdd) where BOTH are explicit 8-digit dates
     ther_intervals: dict[tuple[str, str], list[tuple[int, int]]] = defaultdict(list)
+    her2_indi_by_seq: dict[tuple[str, str], set[str]] = defaultdict(set)
     for zp in zips:
         with zipfile.ZipFile(zp) as zf:
             m_ther = find_zip_member(zf, "THER")
-            if not m_ther:
-                continue
-            with zf.open(m_ther) as f:
-                hdr = f.readline().decode("latin1").rstrip("\r\n").lower().split("$")
-                i_pid = hdr.index("primaryid")
-                i_dsq = hdr.index("dsg_drug_seq")
-                i_sdt = hdr.index("start_dt")
-                i_edt = hdr.index("end_dt")
-                for raw in f:
-                    parts = raw.decode("latin1", errors="ignore").rstrip("\r\n").split("$")
-                    if len(parts) <= max(i_pid, i_dsq, i_sdt, i_edt):
-                        continue
-                    pid = parts[i_pid].strip()
-                    if pid not in her2_any_pids:
-                        continue
-                    sdt = parse_exact_yyyymmdd(parts[i_sdt])
-                    edt = parse_exact_yyyymmdd(parts[i_edt])
-                    if sdt is not None and edt is not None and edt >= sdt:
-                        ther_intervals[(pid, parts[i_dsq].strip())].append((sdt, edt))
+            if m_ther:
+                with zf.open(m_ther) as f:
+                    hdr = f.readline().decode("latin1").rstrip("\r\n").lower().split("$")
+                    i_pid = hdr.index("primaryid")
+                    i_dsq = hdr.index("dsg_drug_seq")
+                    i_sdt = hdr.index("start_dt")
+                    i_edt = hdr.index("end_dt")
+                    for raw in f:
+                        parts = raw.decode("latin1", errors="ignore").rstrip("\r\n").split("$")
+                        if len(parts) <= max(i_pid, i_dsq, i_sdt, i_edt):
+                            continue
+                        pid = parts[i_pid].strip()
+                        if pid not in her2_any_pids:
+                            continue
+                        sdt = parse_exact_yyyymmdd(parts[i_sdt])
+                        edt = parse_exact_yyyymmdd(parts[i_edt])
+                        if sdt is not None and edt is not None and edt >= sdt:
+                            ther_intervals[(pid, parts[i_dsq].strip())].append((sdt, edt))
+            m_indi2 = find_zip_member(zf, "INDI")
+            if m_indi2:
+                with zf.open(m_indi2) as f:
+                    hdr = f.readline().decode("latin1").rstrip("\r\n").lower().split("$")
+                    i_pid = hdr.index("primaryid")
+                    i_idseq = hdr.index("indi_drug_seq") if "indi_drug_seq" in hdr else -1
+                    i_pt = hdr.index("indi_pt")
+                    if i_idseq >= 0:
+                        for raw in f:
+                            parts = raw.decode("latin1", errors="ignore").rstrip("\r\n").split("$")
+                            if len(parts) <= max(i_pid, i_idseq, i_pt):
+                                continue
+                            pid = parts[i_pid].strip()
+                            if pid not in her2_any_pids:
+                                continue
+                            pt = parts[i_pt].strip().upper()
+                            if pt:
+                                her2_indi_by_seq[(pid, parts[i_idseq].strip())].add(pt)
 
-    # Assign disease strata & audit exclusions + top retained PTs
+    print(f"Excluded FDA ROLE_COD = DN ('Drug Not Administered') rows prior to exposure assignment: {dn_rows_excluded:,}")
+
+    # Assign disease strata & audit exclusions + top retained PTs + INDI_DRUG_SEQ-to-PS linkage
     strata_pids: dict[str, set[str]] = {
         "Global": set(valid_pids.keys()),
         "Breast_Cancer_Only": set(),
         "NSCLC_Only": set(),
         "Gastric_GEJ_Only": set(),
+        "Gastric_GEJ_Strict": set(),
     }
     excl_counts: Counter[str] = Counter()
     retained_pt_counts: dict[str, Counter[str]] = {
@@ -712,43 +998,83 @@ def main() -> None:
             excl_counts[r] += 1
         for st in st_set:
             strata_pids[st].add(pid)
-            for pt in ipts:
-                retained_pt_counts[st][pt] += 1
+            if st in retained_pt_counts:
+                for pt in ipts:
+                    retained_pt_counts[st][pt] += 1
 
-    print("\n=== Stratum Sizes & Audited Exclusions ===")
+    # Audit INDI_DRUG_SEQ == PS drug_seq target-indication linkage across the 3 tumor-restricted strata
+    stratum_incl_re = {
+        "Breast_Cancer_Only": BREAST_INCL_RE,
+        "NSCLC_Only": NSCLC_INCL_RE,
+        "Gastric_GEJ_Only": GASTRIC_INCL_RE,
+    }
+    ps_indi_seq_audit: dict[str, tuple[int, int]] = {}
+    for st, rx in stratum_incl_re.items():
+        n_ps_her2_cases = 0
+        n_direct_linked = 0
+        for pid in strata_pids[st]:
+            if pid not in pid_ps_her2:
+                continue
+            n_ps_her2_cases += 1
+            ps_seqs = {sq for d in pid_ps_her2[pid] for sq in her2_ps_drug_seqs[pid].get(d, ())}
+            linked_pts = {pt for sq in ps_seqs for pt in her2_indi_by_seq.get((pid, sq), ())}
+            if any(rx.search(pt) for pt in linked_pts):
+                n_direct_linked += 1
+        ps_indi_seq_audit[st] = (n_direct_linked, n_ps_her2_cases)
+
+    print(f"\n=== Stratum Sizes (Indication Dictionary v{INDICATION_DICT_VERSION}) & Audited Exclusions ===")
     for st, pset in strata_pids.items():
-        print(f"  {st:20s}: N = {len(pset):,}")
+        extra = ""
+        if st in ps_indi_seq_audit:
+            lk, tot = ps_indi_seq_audit[st]
+            extra = f" | HER2-PS indi_drug_seq direct linkage: {lk:,}/{tot:,} ({100.0*lk/max(1,tot):.1f}%)"
+        print(f"  {st:20s}: N = {len(pset):,}{extra}")
     print("  Audited exclusion counts:", dict(excl_counts))
     for st in ("Breast_Cancer_Only", "NSCLC_Only", "Gastric_GEJ_Only"):
+        for forbidden_pt in (
+            "CERVIX CARCINOMA",
+            "THYROIDECTOMY",
+            "BREAST CANCER IN SITU",
+            "RECTAL ADENOCARCINOMA",
+            "OESOPHAGEAL SQUAMOUS CELL CARCINOMA",
+        ):
+            assert retained_pt_counts[st][forbidden_pt] == 0, f"Leak detected in {st}: {forbidden_pt}"
         top_pts = [f"{k}({v})" for k, v in retained_pt_counts[st].most_common(12)]
         print(f"  Top retained PTs [{st}]: {', '.join(top_pts)}")
+    print("  [PASS] Zero audited competing-primary / in-situ / surgical-procedure leaks across all 3 strata.")
 
     # Export cohort demographics CSV
     demo_rows = []
-    for st, pset in strata_pids.items():
+    for st in ("Global", "Breast_Cancer_Only", "NSCLC_Only", "Gastric_GEJ_Only", "Gastric_GEJ_Strict"):
+        pset = strata_pids[st]
         ages = [valid_pids[p][3] for p in pset if np.isfinite(valid_pids[p][3])]
         sexes = Counter(valid_pids[p][2] for p in pset)
         ctrys = Counter(valid_pids[p][1] for p in pset)
+        lk, tot = ps_indi_seq_audit.get(st, (np.nan, np.nan))
         demo_rows.append(
             {
                 "stratum": st,
+                "dict_version": INDICATION_DICT_VERSION,
                 "n_dedup_cases": len(pset),
                 "median_age_yr": round(float(np.median(ages)), 1) if ages else np.nan,
                 "iqr_age_yr": f"{np.percentile(ages, 25):.1f}-{np.percentile(ages, 75):.1f}" if ages else "",
                 "female_pct": round(100.0 * sexes.get("F", 0) / max(1, sexes.get("F", 0) + sexes.get("M", 0)), 1),
                 "us_pct": round(100.0 * ctrys.get("US", 0) / max(1, len(pset)), 1),
                 "jp_pct": round(100.0 * ctrys.get("JP", 0) / max(1, len(pset)), 1),
+                "her2_ps_indi_seq_direct_pct": round(100.0 * lk / tot, 1) if (pd.notna(lk) and tot) else np.nan,
+                "dn_rows_excluded_global": dn_rows_excluded,
                 "fda_deleted_removed_global": len(matched_del),
                 "raw_demo_rows_global": raw_demo_rows,
             }
         )
     pd.DataFrame(demo_rows).to_csv(BASE_DIR / "faers_erbb2_cohort_demographics.csv", index=False)
 
-    # ---------- Main Disproportionality Table (4 strata x 10 HER2 drugs x 7 primary toxicity clusters) ----------
+    # ---------- Main Disproportionality Table (4 strata x 11 HER2 drugs x 8 toxicity endpoints) ----------
     primary_clusters = [
         "ILD_Pneumonitis",
         "Cardiotoxicity_LVD",
-        "Severe_Diarrhea_GI",
+        "Diarrhea_GI_Composite",
+        "Diarrhea_PT_Only",
         "Hepatotoxicity_DILI",
         "Thrombocytopenia_Hemorrhage",
         "Neutropenia_Myelosuppression",
@@ -866,9 +1192,11 @@ def main() -> None:
         de_a = sum(1 for p in ev_a if "DE" in pid_outc.get(p, ()))
         de_b = sum(1 for p in ev_b if "DE" in pid_outc.get(p, ()))
 
-        th_eval, th_ov = (np.nan, np.nan)
+        th_eval_ev, th_ov_ev = (np.nan, np.nan)
+        th_eval_all, th_ov_all = (np.nan, np.nan)
         if ther_pair is not None:
-            th_eval, th_ov = check_ther_overlap(ev_a, ther_pair[0], ther_pair[1])
+            th_eval_ev, th_ov_ev = check_ther_overlap(ev_a, ther_pair[0], ther_pair[1])
+            th_eval_all, th_ov_all = check_ther_overlap(pa, ther_pair[0], ther_pair[1])
 
         return {
             "test_id": test_id,
@@ -891,8 +1219,10 @@ def main() -> None:
             "ci95_low": round(lo, 3) if lo is not None else np.nan,
             "ci95_high": round(hi, 3) if hi is not None else np.nan,
             "fisher_p": pv,
-            "ther_explicit_evaluable_events_a": th_eval,
-            "ther_explicit_overlap_events_a": th_ov,
+            "ther_explicit_evaluable_all_a": th_eval_all,
+            "ther_explicit_overlap_all_a": th_ov_all,
+            "ther_explicit_evaluable_events_a": th_eval_ev,
+            "ther_explicit_overlap_events_a": th_ov_ev,
         }
 
     def ps_set(st: str, drug: str) -> set[str]:
@@ -966,7 +1296,7 @@ def main() -> None:
     br_tuc = ps_set("Breast_Cancer_Only", "tucatinib")
     tuc_cap = with_cls(br_tuc, "capecitabine")
     tuc_trast_nocap = with_cls(br_tuc, "trastuzumab_any") - tuc_cap
-    for cl in ("Severe_Diarrhea_GI", "Hepatotoxicity_DILI", "PPES_HandFoot"):
+    for cl in ("Diarrhea_GI_Composite", "Diarrhea_PT_Only", "Hepatotoxicity_DILI", "PPES_HandFoot"):
         ddi_rows.append(
             run_disjoint_test(
                 f"DDI_Tucatinib_Capecitabine_vs_TrastOnly_{cl}", "Breast_Cancer_Only",
@@ -996,15 +1326,16 @@ def main() -> None:
     )
 
     # 7. Head-to-head Neratinib vs Tucatinib (EGFR-WT off-target diarrhea vs EGFR-sparing) in Breast_Cancer_Only
-    ddi_rows.append(
-        run_disjoint_test(
-            "H2H_Breast_Neratinib_vs_Tucatinib_Diarrhea", "Breast_Cancer_Only",
-            "Neratinib (Pan-ERBB)", "Tucatinib (HER2-Selective)",
-            ps_set("Breast_Cancer_Only", "neratinib"),
-            ps_set("Breast_Cancer_Only", "tucatinib"),
-            "Severe_Diarrhea_GI",
+    for cl in ("Diarrhea_GI_Composite", "Diarrhea_PT_Only"):
+        ddi_rows.append(
+            run_disjoint_test(
+                f"H2H_Breast_Neratinib_vs_Tucatinib_{cl}", "Breast_Cancer_Only",
+                "Neratinib (Pan-ERBB)", "Tucatinib (HER2-Selective)",
+                ps_set("Breast_Cancer_Only", "neratinib"),
+                ps_set("Breast_Cancer_Only", "tucatinib"),
+                cl,
+            )
         )
-    )
 
     # 8. Positive control: Trastuzumab + Anthracycline vs Trastuzumab without Anthracycline -> Cardiotoxicity (Breast_Cancer_Only)
     br_trast = ps_set("Breast_Cancer_Only", "trastuzumab")
@@ -1018,26 +1349,46 @@ def main() -> None:
         )
     )
 
-    # 9. NSCLC_Only head-to-head: Zongertinib vs T-DXd -> ILD, Hepatotoxicity, Diarrhea
+    # 9. NSCLC_Only head-to-head: Zongertinib vs T-DXd -> pooled (2021-2026Q3) AND contemporaneous calendar windows (2025-2026Q3, 2026Q1-Q3)
     ns_zong = ps_set("NSCLC_Only", "zongertinib")
     ns_tdxd = ps_set("NSCLC_Only", "trastuzumab_deruxtecan")
-    for cl in ("ILD_Pneumonitis", "Hepatotoxicity_DILI", "Severe_Diarrhea_GI"):
+    for cl in ("ILD_Pneumonitis", "Hepatotoxicity_DILI", "Diarrhea_GI_Composite", "Diarrhea_PT_Only"):
         ddi_rows.append(
             run_disjoint_test(
                 f"H2H_NSCLC_Zongertinib_vs_TDXd_{cl}", "NSCLC_Only",
-                "Zongertinib (HERNEXEOS)", "T-DXd (ENHERTU)",
+                "Zongertinib (HERNEXEOS)", "T-DXd (ENHERTU, 2021-2026Q3 pooled)",
                 ns_zong, ns_tdxd, cl,
             )
         )
+    # Contemporaneous calendar-window sensitivity (eliminating 2021-2024 T-DXd launch-era Weber asymmetry!)
+    ns_zong_2526 = {p for p in ns_zong if valid_pids[p][0] >= 2025}
+    ns_tdxd_2526 = {p for p in ns_tdxd if valid_pids[p][0] >= 2025}
+    ns_zong_26 = {p for p in ns_zong if valid_pids[p][0] == 2026}
+    ns_tdxd_26 = {p for p in ns_tdxd if valid_pids[p][0] == 2026}
+    for cl in ("ILD_Pneumonitis", "Hepatotoxicity_DILI", "Diarrhea_GI_Composite"):
+        ddi_rows.append(
+            run_disjoint_test(
+                f"H2H_NSCLC_Zongertinib_vs_TDXd_2025_2026Q3_{cl}", "NSCLC_Only_2025_2026Q3",
+                "Zongertinib (2025-2026Q3)", "T-DXd (2025-2026Q3 contemporaneous)",
+                ns_zong_2526, ns_tdxd_2526, cl,
+            )
+        )
+    ddi_rows.append(
+        run_disjoint_test(
+            "H2H_NSCLC_Zongertinib_vs_TDXd_2026Q1_Q3_ILD_Pneumonitis", "NSCLC_Only_2026Q1_Q3",
+            "Zongertinib (2026Q1-Q3)", "T-DXd (2026Q1-Q3 contemporaneous)",
+            ns_zong_26, ns_tdxd_26, "ILD_Pneumonitis",
+        )
+    )
 
     ddi_df = pd.DataFrame(ddi_rows)
     ddi_df["bh_fdr_q"] = bh_fdr(ddi_df["fisher_p"].to_numpy())
     ddi_df.to_csv(BASE_DIR / "faers_erbb2_ddi_summary.csv", index=False)
 
-    # ---------- Temporal Yearly (Weber/Notoriety) & Japan vs Non-Japan Reporting Sensitivity ----------
+    # ---------- Temporal Yearly (Weber/Notoriety), Japan vs Non-Japan, & Strict Gastric/GEJ Sensitivity ----------
     sens_rows = []
-    # Yearly T-DXd ILD (Global & Breast_Cancer_Only)
-    for st in ("Global", "Breast_Cancer_Only", "NSCLC_Only"):
+    # Yearly T-DXd ILD across Global, Breast_Cancer_Only, NSCLC_Only, AND Gastric_GEJ_Only
+    for st in ("Global", "Breast_Cancer_Only", "NSCLC_Only", "Gastric_GEJ_Only"):
         pset = strata_pids[st]
         for yr in range(2021, 2027):
             yr_pids = {p for p in pset if valid_pids[p][0] == yr}
@@ -1095,6 +1446,69 @@ def main() -> None:
                     "all_cause_mortality_pct": round(100.0 * de / a, 1) if a > 0 else np.nan,
                 }
             )
+
+    # Strict Gastric/GEJ-only sensitivity (excluding standalone esophageal adenocarcinoma)
+    strict_g = strata_pids["Gastric_GEJ_Strict"]
+    td_sg = {p for p in strict_g if "trastuzumab_deruxtecan" in pid_ps_her2.get(p, ())}
+    for cl in ("ILD_Pneumonitis", "Neutropenia_Myelosuppression"):
+        ev_sg = {p for p in strict_g if cl in pid_tox.get(p, ())}
+        ev_td = td_sg & ev_sg
+        a, b = len(ev_td), len(td_sg) - len(ev_td)
+        c, d = len(ev_sg) - a, (len(strict_g) - len(td_sg)) - (len(ev_sg) - a)
+        ror, lo, hi, pv = compute_ror_fisher(a, b, c, d)
+        de = sum(1 for p in ev_td if "DE" in pid_outc.get(p, ()))
+        sens_rows.append(
+            {
+                "sensitivity_type": "Gastric_GEJ_Strict_Sensitivity",
+                "stratum": "Gastric_GEJ_Strict",
+                "subgroup": f"Excl_Standalone_EsophAdeno (N={len(strict_g)})",
+                "drug": "trastuzumab_deruxtecan",
+                "toxicity_cluster": cl,
+                "n_drug_ps": len(td_sg),
+                "a_events": a,
+                "event_pct": round(100.0 * a / len(td_sg), 2) if td_sg else np.nan,
+                "ror": round(ror, 3) if ror is not None else np.nan,
+                "ci95_low": round(lo, 3) if lo is not None else np.nan,
+                "ci95_high": round(hi, 3) if hi is not None else np.nan,
+                "fisher_p": pv,
+                "all_cause_mortality_pct": round(100.0 * de / a, 1) if a > 0 else np.nan,
+            }
+        )
+
+    # Japan-stratified Mantel-Haenszel sensitivity for T-DXd NSCLC vs Breast ILD
+    mh_num = 0.0
+    mh_den = 0.0
+    for grp_lbl, cond in [("Japan_Only", lambda p: valid_pids[p][1] == "JP"), ("Non_Japan", lambda p: valid_pids[p][1] != "JP")]:
+        ns_g = {p for p in ns_tdxd if cond(p)}
+        br_g = {p for p in br_tdxd if cond(p)}
+        a1 = sum(1 for p in ns_g if "ILD_Pneumonitis" in pid_tox.get(p, ()))
+        b1 = len(ns_g) - a1
+        c1 = sum(1 for p in br_g if "ILD_Pneumonitis" in pid_tox.get(p, ()))
+        d1 = len(br_g) - c1
+        tot1 = a1 + b1 + c1 + d1
+        if tot1 > 0:
+            mh_num += (a1 * d1) / tot1
+            mh_den += (b1 * c1) / tot1
+    or_mh = mh_num / mh_den if mh_den > 0 else np.nan
+    print(f"\nJapan-stratified Mantel-Haenszel OR (T-DXd NSCLC vs Breast ILD): OR_MH = {or_mh:.3f}")
+    sens_rows.append(
+        {
+            "sensitivity_type": "Japan_Stratified_MH_OR",
+            "stratum": "Cross_Indication",
+            "subgroup": "T-DXd_NSCLC_vs_Breast_JP_Adjusted",
+            "drug": "trastuzumab_deruxtecan",
+            "toxicity_cluster": "ILD_Pneumonitis",
+            "n_drug_ps": len(ns_tdxd),
+            "a_events": sum(1 for p in ns_tdxd if "ILD_Pneumonitis" in pid_tox.get(p, ())),
+            "event_pct": round(100.0 * sum(1 for p in ns_tdxd if "ILD_Pneumonitis" in pid_tox.get(p, ())) / max(1, len(ns_tdxd)), 2),
+            "ror": round(or_mh, 3) if np.isfinite(or_mh) else np.nan,
+            "ci95_low": np.nan,
+            "ci95_high": np.nan,
+            "fisher_p": np.nan,
+            "all_cause_mortality_pct": np.nan,
+        }
+    )
+
     pd.DataFrame(sens_rows).to_csv(BASE_DIR / "faers_erbb2_temporal_geo_sensitivity.csv", index=False)
 
     # Print concise highlights
@@ -1102,11 +1516,15 @@ def main() -> None:
     for st in ("Breast_Cancer_Only", "NSCLC_Only", "Gastric_GEJ_Only"):
         sub = disp_df[(disp_df["stratum"] == st) & (disp_df["n_drug_ps"] >= 10) & (disp_df["a_events_ps"] >= 1)]
         sub = sub.sort_values(["toxicity_cluster", "ror"], ascending=[True, False])
-        print(f"\n--- {st} (N={strata_pids[st].__len__():,}) ---")
-        print(sub[["drug", "toxicity_cluster", "n_drug_ps", "a_events_ps", "event_pct_ps", "ror", "ci95_low", "ci95_high", "bh_fdr_q", "all_cause_mortality_pct"]].to_string(index=False))
+        print(f"\n--- {st} (N={len(strata_pids[st]):,}) ---")
+        print(sub[["drug", "toxicity_cluster", "n_drug_ps", "a_events_ps", "event_pct_ps", "ror", "ci95_low", "ci95_high", "bh_fdr_q", "all_cause_mortality_pct", "ror_ps_ss"]].to_string(index=False))
+
+    print("\n=== MARGETUXIMAB, SEVABERTINIB & ZANIDATAMAB GLOBAL SIGNALS ===")
+    sub_g = disp_df[(disp_df["stratum"] == "Global") & (disp_df["drug"].isin(["margetuximab", "sevabertinib", "zanidatamab"])) & (disp_df["a_events_ps"] >= 1)]
+    print(sub_g[["drug", "toxicity_cluster", "n_drug_ps", "a_events_ps", "event_pct_ps", "ror", "ci95_low", "ci95_high", "bh_fdr_q", "all_cause_mortality_pct", "ror_ps_ss"]].to_string(index=False))
 
     print("\n=== DDI & HEAD-TO-HEAD SUMMARY ===")
-    print(ddi_df[["test_id", "n_arm_a", "events_a", "rate_a_pct", "n_arm_b", "events_b", "rate_b_pct", "odds_ratio", "ci95_low", "ci95_high", "bh_fdr_q", "ther_explicit_evaluable_events_a", "ther_explicit_overlap_events_a"]].to_string(index=False))
+    print(ddi_df[["test_id", "n_arm_a", "events_a", "rate_a_pct", "n_arm_b", "events_b", "rate_b_pct", "odds_ratio", "ci95_low", "ci95_high", "fisher_p", "bh_fdr_q", "ther_explicit_evaluable_events_a", "ther_explicit_overlap_events_a"]].to_string(index=False))
 
 
 if __name__ == "__main__":

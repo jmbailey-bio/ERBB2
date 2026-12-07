@@ -138,6 +138,35 @@ query TargetDepMap($ensemblId: String!) {
 """
 
 
+OT_META_QUERY = """
+query PlatformMeta {
+  meta {
+    name
+    apiVersion { x y z }
+    dataVersion { year month iteration }
+  }
+}
+"""
+
+
+def fetch_or_load_ot_release_meta() -> dict[str, object]:
+    """Load Open Targets platform release metadata from offline cache (fetching only if absent)."""
+    fp = CACHE_DIR / "ot_release_meta.json"
+    if not fp.exists() or fp.stat().st_size < 20:
+        payload = json.dumps({"query": OT_META_QUERY}).encode("utf-8")
+        req = urllib.request.Request(
+            OT_GRAPHQL_URL,
+            data=payload,
+            headers={"Content-Type": "application/json", "User-Agent": "ERBB2-Translational-Pharmacology/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        fp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    else:
+        data = json.loads(fp.read_text(encoding="utf-8"))
+    return data
+
+
 def bh_fdr(pvals: np.ndarray) -> np.ndarray:
     """Raw-float Benjamini-Hochberg FDR adjustment (no pre-rounding)."""
     p = np.asarray(pvals, dtype=np.float64)
@@ -223,13 +252,19 @@ def audit_sgrna_maps() -> pd.DataFrame:
         gcol = [c for c in df.columns if "gene" in c.lower()][0]
         sub = df[df[gcol].fillna("").str.startswith("ERBB2 ")]
         for _, r in sub.iterrows():
+            s2 = "" if ("sgRNA2" not in df.columns or pd.isna(r.get("sgRNA2"))) else str(r.get("sgRNA2"))
+            ga2 = "" if ("GenomeAlignment2" not in df.columns or pd.isna(r.get("GenomeAlignment2"))) else str(r.get("GenomeAlignment2"))
+            set_lbl = "" if ("Set" not in df.columns or pd.isna(r.get("Set"))) else str(r.get("Set"))
             rows.append(
                 {
                     "library": lib,
+                    "set": set_lbl,
                     "sgRNA": r.get("sgRNA", ""),
-                    "sgRNA2": r.get("sgRNA2", "") if "sgRNA2" in df.columns else "",
                     "genome_alignment": r.get("GenomeAlignment", ""),
-                    "n_alignments": r.get("nAlignments", np.nan),
+                    "sgRNA2": s2,
+                    "genome_alignment2": ga2,
+                    "n_spacers_in_construct": 2 if s2 else 1,
+                    "n_alignments_construct_level": r.get("nAlignments", np.nan),
                     "drop_reason": "" if pd.isna(r.get("DropReason")) else str(r.get("DropReason")),
                     "used_by_chronos": bool(r.get("UsedByChronos", True)),
                 }
@@ -238,6 +273,11 @@ def audit_sgrna_maps() -> pd.DataFrame:
 
 
 def main() -> None:
+    # 0. Load cached Open Targets platform release metadata (100% offline replayable)
+    ot_meta = fetch_or_load_ot_release_meta()
+    dv = ot_meta.get("data", {}).get("meta", {}).get("dataVersion", {})
+    ot_release_str = f"{dv.get('year', '26')}.{dv.get('month', '09')}"
+
     # 1. Load ERBB2 primary Open Targets 26.09 (DepMap 2026Q1) essentiality manifest
     df = fetch_or_load_ot_gene("ERBB2", GENE_PANEL["ERBB2"])
     n_ot_total = len(df)
@@ -252,6 +292,7 @@ def main() -> None:
     cn = cn.rename(columns={"Unnamed: 0": "ModelID", cn_col: "ERBB2_CN"})
 
     mut = pd.read_csv(CACHE_DIR / "OmicsSomaticMutations.csv", low_memory=False)
+    models_with_mut_data = set(mut["ModelID"].dropna().unique())
     erbb2_mut_all = (
         mut[mut["HugoSymbol"] == "ERBB2"]
         .groupby("ModelID")["ProteinChange"]
@@ -268,6 +309,13 @@ def main() -> None:
         .apply(lambda s: ";".join(sorted(set(s.dropna()))))
         .reset_index()
         .rename(columns={"ProteinChange": "PIK3CA_hotspot_mut"})
+    )
+    pik3ca_all_mut_map = (
+        mut[(mut["HugoSymbol"] == "PIK3CA") & (mut["ProteinChange"].notna()) & (mut["ProteinChange"].astype(str).str.strip() != "")]
+        .groupby("ModelID")["ProteinChange"]
+        .apply(lambda s: ";".join(sorted(set(str(x).strip() for x in s.dropna() if str(x).strip()))))
+        .reset_index()
+        .rename(columns={"ProteinChange": "PIK3CA_all_protein_muts"})
     )
 
     ce_df = pd.read_csv(CACHE_DIR / "CRISPRInferredCommonEssentials.csv")
@@ -288,6 +336,10 @@ def main() -> None:
     df = df.merge(pik3ca_mut_map, left_on="depmapId", right_on="ModelID", how="left", suffixes=("", "_pm"))
     if "ModelID_pm" in df.columns:
         df = df.drop(columns=["ModelID_pm"])
+    df = df.merge(pik3ca_all_mut_map, left_on="depmapId", right_on="ModelID", how="left", suffixes=("", "_pa"))
+    if "ModelID_pa" in df.columns:
+        df = df.drop(columns=["ModelID_pa"])
+    df["has_depmap_mut_calls"] = df["depmapId"].isin(models_with_mut_data)
 
     n_matched_24q4 = int(df["ModelID"].notna().sum())
     n_unmatched_26q1 = int(df["ModelID"].isna().sum())
@@ -302,6 +354,7 @@ def main() -> None:
     # 4. Define HER2-driver stratum (CN >= 8.0 OR expression log2(TPM+1) >= 8.0 OR oncogenic ERBB2 hotspot)
     df["ERBB2_hotspot_flag"] = df["depmapId"].isin(erbb2_hot_ids)
     df["PIK3CA_hotspot_flag"] = df["PIK3CA_hotspot_mut"].notna()
+    df["PIK3CA_any_protein_mut_flag"] = df["PIK3CA_all_protein_muts"].notna()
     df["HER2_driver"] = (
         (df["ERBB2_CN"].fillna(-1.0) >= 8.0)
         | (df["ERBB2_expr"].fillna(-1.0) >= 8.0)
@@ -362,6 +415,11 @@ def main() -> None:
     her2_pik_wt = df[df["HER2_driver"] & (~df["PIK3CA_hotspot_flag"])]
     ctrl_pik_wt = df[(~df["HER2_driver"]) & (~df["PIK3CA_hotspot_flag"])]
 
+    # Strict PIK3CA-WT sensitivity: exclude ANY recorded PIK3CA protein change (including J82 p.P124L)
+    # and require model-level mutation calls in OmicsSomaticMutations.csv (29 vs 1,024)
+    her2_pik_strict_wt = df[df["HER2_driver"] & df["has_depmap_mut_calls"] & (~df["PIK3CA_any_protein_mut_flag"])]
+    ctrl_pik_strict_wt = df[(~df["HER2_driver"]) & df["has_depmap_mut_calls"] & (~df["PIK3CA_any_protein_mut_flag"])]
+
     codep_rows = []
     for g in GENE_PANEL:
         col = f"{g}_ge"
@@ -372,6 +430,7 @@ def main() -> None:
         _, p_gi, r_gi = mw_rank_biserial(gi_her2[col], gi_ctrl[col])
         _, p_pwt, r_pwt = mw_rank_biserial(her2_pik_wt[col], ctrl_pik_wt[col])
         _, p_pm_vs_wt, r_pm_vs_wt = mw_rank_biserial(her2_pik_mut[col], her2_pik_wt[col])
+        _, p_strict_wt, r_strict_wt = mw_rank_biserial(her2_pik_strict_wt[col], ctrl_pik_strict_wt[col])
 
         codep_rows.append(
             {
@@ -406,6 +465,7 @@ def main() -> None:
                 "ess_pct_her2_gi": round(float((gi_her2[col].dropna() < -0.5).mean() * 100.0), 2),
                 "n_ctrl_gi": int(gi_ctrl[col].notna().sum()),
                 "median_ctrl_gi": round(float(gi_ctrl[col].median()), 4),
+                "ess_pct_ctrl_gi": round(float((gi_ctrl[col].dropna() < -0.5).mean() * 100.0), 2),
                 "rank_biserial_gi": round(r_gi, 4),
                 "p_gi": p_gi,
                 "n_her2_pik3ca_wt": int(her2_pik_wt[col].notna().sum()),
@@ -416,6 +476,12 @@ def main() -> None:
                 "n_her2_pik3ca_mut": int(her2_pik_mut[col].notna().sum()),
                 "median_her2_pik3ca_mut": round(float(her2_pik_mut[col].median()), 4),
                 "p_her2_pik3ca_mut_vs_wt": p_pm_vs_wt,
+                "n_her2_pik3ca_strict_wt": int(her2_pik_strict_wt[col].notna().sum()),
+                "n_ctrl_pik3ca_strict_wt": int(ctrl_pik_strict_wt[col].notna().sum()),
+                "median_her2_pik3ca_strict_wt": round(float(her2_pik_strict_wt[col].median()), 4),
+                "ess_pct_her2_pik3ca_strict_wt": round(float((her2_pik_strict_wt[col].dropna() < -0.5).mean() * 100.0), 2),
+                "rank_biserial_pik3ca_strict_wt": round(r_strict_wt, 4),
+                "p_pik3ca_strict_wt": p_strict_wt,
             }
         )
 
@@ -426,6 +492,7 @@ def main() -> None:
     codep_df["q_breast_dedup"] = bh_fdr(codep_df["p_breast_dedup"].to_numpy())
     codep_df["q_gi"] = bh_fdr(codep_df["p_gi"].to_numpy())
     codep_df["q_pik3ca_wt_vs_ctrl"] = bh_fdr(codep_df["p_pik3ca_wt_vs_ctrl"].to_numpy())
+    codep_df["q_pik3ca_strict_wt"] = bh_fdr(codep_df["p_pik3ca_strict_wt"].to_numpy())
     codep_df = codep_df.sort_values("p_pan", ascending=True).reset_index(drop=True)
     codep_df.to_csv(BASE_DIR / "depmap_erbb2_codependencies.csv", index=False)
 
@@ -435,7 +502,7 @@ def main() -> None:
     keep_cols = [
         "depmapId", "display_name", "OncotreeLineage", "OncotreeSubtype", "PatientID",
         "shared_donor_note", "HER2_driver", "HER2_driver_category", "ERBB2_CN", "ERBB2_expr",
-        "ERBB2_all_muts", "PIK3CA_hotspot_mut", "ERBB2_ge", "ERBB3_ge", "EGFR_ge",
+        "ERBB2_all_muts", "PIK3CA_hotspot_mut", "PIK3CA_all_protein_muts", "ERBB2_ge", "ERBB3_ge", "EGFR_ge",
         "PIK3CA_ge", "GAB1_ge", "GRB2_ge", "FOXA1_ge", "CCND1_ge", "BCL2L1_ge",
         "TOP1_ge", "CRBN_ge", "VHL_ge", "CUL2_ge",
     ]
@@ -468,15 +535,16 @@ def main() -> None:
     sgrna_df.to_csv(BASE_DIR / "depmap_erbb2_sgrna_audit.csv", index=False)
 
     # Console summary
-    print(f"Open Targets 26.09 (DepMap 2026Q1) unique models: N = {n_ot_total}")
+    print(f"Open Targets {ot_release_str} (DepMap 2026Q1) unique models: N = {n_ot_total}")
     print(f"Broad DepMap 24Q4 Model.csv matched: {n_matched_24q4} | Unmatched 2026Q1 IDs: {n_unmatched_26q1}")
     print(f"HER2-driver cohort: n = {len(her2_all)} ({len(her2_dedup)} unique donors); ERBB2 < -0.5: {(her2_all['ERBB2_ge']<-0.5).sum()}/{len(her2_all)} ({(her2_all['ERBB2_ge']<-0.5).mean()*100:.1f}%)")
     print(f"Breast HER2+: n = {len(br_her2)} ({len(br_her2_dedup)} unique donors) vs Breast HER2-: n = {len(br_ctrl)} ({len(br_ctrl_dedup)} unique donors)")
     print(f"Esophagus/Stomach HER2+: n = {len(gi_her2)} vs GI HER2-: n = {len(gi_ctrl)}")
-    print(f"HER2-driver PIK3CA-mutant: n = {len(her2_pik_mut)} | PIK3CA-WT: n = {len(her2_pik_wt)}")
-    print(f"ERBB2 sgRNAs audited: {len(sgrna_df)} across {sgrna_df['library'].nunique()} libraries (all nAlignments=1, UsedByChronos=True)")
+    print(f"HER2-driver PIK3CA hotspot-mut: n = {len(her2_pik_mut)} | hotspot-neg: n = {len(her2_pik_wt)} | strict PIK3CA-WT (any protein change excl., mut-profiled): n = {len(her2_pik_strict_wt)} vs {len(ctrl_pik_strict_wt)}")
+    n_spacers = int(sgrna_df["n_spacers_in_construct"].sum())
+    print(f"ERBB2 sgRNA constructs audited: {len(sgrna_df)} ({n_spacers} total spacer sequences incl. Humagne dual-guides) across {sgrna_df['library'].nunique()} libraries")
     print("\nTop 15 codependencies:")
-    cols_show = ["gene", "median_her2_pan", "ess_pct_her2_pan", "median_ctrl_pan", "rank_biserial_pan", "q_pan", "q_dedup", "rank_biserial_breast", "q_breast", "rank_biserial_gi", "q_gi", "median_her2_pik3ca_wt", "q_pik3ca_wt_vs_ctrl"]
+    cols_show = ["gene", "median_her2_pan", "ess_pct_her2_pan", "median_ctrl_pan", "rank_biserial_pan", "q_pan", "q_dedup", "rank_biserial_breast", "q_breast", "rank_biserial_gi", "q_gi", "median_her2_pik3ca_wt", "q_pik3ca_wt_vs_ctrl", "median_her2_pik3ca_strict_wt", "rank_biserial_pik3ca_strict_wt", "q_pik3ca_strict_wt"]
     print(codep_df[cols_show].head(16).to_string(index=False))
     print("\nE3 ligases & ADC payload genes:")
     print(codep_df[codep_df["gene"].isin(["CRBN", "VHL", "CUL2", "DDB1", "TOP1", "SLFN11", "FASN", "SCD"])][cols_show].to_string(index=False))
