@@ -1,5 +1,7 @@
 # Translational Pharmacology of ERBB2 (HER2) Across Breast, Gastroesophageal, and Exon-20 Mutant NSCLC
 
+Not yet passed internal AI review.
+
 [![Verified Reproducible](https://github.com/jmbailey-bio/ERBB2/actions/workflows/verify.yml/badge.svg)](https://github.com/jmbailey-bio/ERBB2/actions/workflows/verify.yml)
 
 **Author:** Jacob M. Bailey (`Independent Researcher`, ORCID: [0009-0000-6433-5772](https://orcid.org/0009-0000-6433-5772))  
